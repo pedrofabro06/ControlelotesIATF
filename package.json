@@ -11,7 +11,7 @@
     "start": "node server.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": "22.x"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",
