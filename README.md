@@ -17,7 +17,8 @@ Abra http://localhost:3000. O primeiro acesso é `admin` com a senha `lotes123`.
 
 1. Crie um repositório vazio no GitHub e envie este projeto para ele.
 2. Na Railway, crie um projeto novo a partir desse repositório. A Railway roda `npm run build` e `npm start` sozinha.
-3. Em **Settings > Volumes**, crie um volume montado em `/data`.
+3. No quadro do projeto, clique com o botão direito num espaço vazio (ou em **+ Create**), escolha **Volume**,
+   ligue ao serviço do site e use `/data` como **Mount path**.
 4. Em **Variables**, crie:
    - `DATA_DIR` = `/data` (sem isso os dados somem a cada atualização)
    - `ADMIN_USUARIO` e `ADMIN_SENHA` com o usuário e a senha do primeiro acesso
