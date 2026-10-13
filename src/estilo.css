@@ -382,45 +382,6 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 .ponto.prenha { background: var(--bom); }
 .ponto.vazia { background: var(--ruim); }
 .ponto.fora { background: var(--linha-forte); }
-.ponto.parida { background: var(--abacaxi); }
-.ponto.morta { background: var(--tinta); }
-.animal.parida { border-color: var(--abacaxi); color: #7A5600; background: #FFF4D1; }
-.animal.morta { border-color: var(--tinta); background: var(--tinta); color: var(--papel); opacity: .55; text-decoration: line-through; }
-
-/* ============================================================ nascimentos e mortes */
-
-.link { color: var(--fabro); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
-.form-ocorrencia { margin-top: 14px; padding: 16px; background: var(--papel-2); border: 1px solid var(--linha); border-radius: 12px; }
-.cartao > .form-ocorrencia { margin-top: 0; padding: 0; background: none; border: none; }
-.form-ocorrencia .marcador { margin: 0 0 10px; }
-.opcoes-auto { background: var(--fabro-fundo); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
-.opcoes-auto .aviso { margin-top: 0; }
-.bezerros .linha-lista { padding: 8px 0; }
-.linha-lista.apagada .linha-nome { text-decoration: line-through; color: var(--tinta-3); }
-.sexo { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 800; flex: none; }
-.sexo.macho { background: #DCE9F5; color: #2F6690; }
-.sexo.femea { background: #F8DDE8; color: #B23A6E; }
-
-.evento { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--linha); }
-.cartao-topo + .evento, .cartao-topo + .vazio + .evento { border-top: none; }
-.evento-dia { width: 46px; flex: none; text-align: center; border-left: 4px solid var(--bom); border-radius: 3px; padding-left: 4px; }
-.evento.morte .evento-dia { border-left-color: var(--ruim); }
-.evento-dia b { display: block; font-size: 20px; font-weight: 800; line-height: 1.05; }
-.evento-dia small { font-size: 11.5px; font-weight: 600; color: var(--tinta-3); }
-.evento-corpo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.evento-tipo { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--bom); }
-.evento.morte .evento-tipo { color: var(--ruim); }
-.evento-desc { font-size: 15px; font-weight: 600; }
-.evento-onde { font-size: 13px; color: var(--tinta-3); }
-
-.mes-barras { padding: 10px 0; border-top: 1px solid var(--linha); }
-.legenda + .mes-barras { border-top: none; }
-.mes-barras .mes-nome { display: block; margin-bottom: 6px; }
-.mes-linha { display: flex; align-items: center; gap: 8px; height: 18px; margin-top: 3px; }
-.mes-linha b { font-size: 13px; font-weight: 700; min-width: 20px; }
-.mes-barra { height: 10px; min-width: 2px; border-radius: 0 4px 4px 0; }
-.mes-barra.nasc { background: var(--bom); }
-.mes-barra.morte { background: var(--ruim); }
 
 .ficha { border: 1.5px solid var(--tinta); border-radius: 12px; padding: 14px; margin-top: 14px; background: var(--papel-2); }
 .ficha-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 6px; }
@@ -488,8 +449,6 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 .situacao { font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: var(--papel-2); color: var(--tinta-3); }
 .situacao.prenha { background: var(--bom-fundo); color: var(--bom); }
 .situacao.vazia { background: var(--ruim-fundo); color: var(--ruim); }
-.situacao.parida { background: #FFF4D1; color: #7A5600; }
-.situacao.morta { background: var(--tinta); color: var(--papel); }
 
 .item-manejo { border-top: 1px solid var(--linha); padding: 12px 0 12px 12px; position: relative; }
 .item-manejo::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--cor); }
