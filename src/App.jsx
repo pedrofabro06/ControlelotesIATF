@@ -138,18 +138,22 @@ function ficha(n, d) {
 const GEST = (cfg) => cfg.gestacao || 285;
 
 const dataIAde = (a, l) => a.dataIA || l.datas.iatf.feito || null;
-const cab = (l) => l.animais.length + (Number(l.cabecas) || 0);
+const vivos = (l) => l.animais.filter((a) => !a.morta);
+const cab = (l) => vivos(l).length + (Number(l.cabecas) || 0);
 const semNumeros = (l) => (Number(l.cabecas) || 0) > 0;
 const entradaDe = (a, l) => a.entrou || l.criadoEm || l.datas.d0.feito || l.datas.d0.prev || null;
-const SITUACAO = { "": "sem resultado", prenha: "prenha", vazia: "vazia", fora: "fora do lote" };
+const SITUACAO = { "": "sem resultado", prenha: "prenha", vazia: "vazia", fora: "fora do lote", parida: "parida", morta: "morta" };
+/* parida e morta não apagam o resultado do toque: a taxa de prenhez continua valendo */
+const situacaoDe = (a) => (a.morta ? "morta" : a.pariu ? "parida" : a.s || "");
+const bezerrosVivos = (l) => (l.bezerros || []).filter((b) => !b.morto);
 
 function partoDe(a, l, cfg) {
-  if (a.s !== "prenha") return null;
+  if (a.s !== "prenha" || a.pariu || a.morta) return null;
   const ia = dataIAde(a, l);
   return ia ? somaDias(ia, GEST(cfg)) : null;
 }
 
-/* todas as prenhas com data de parto, ordenadas */
+/* todas as prenhas que ainda vão parir, com data prevista, ordenadas */
 function partos(lotes, cfg) {
   const r = [];
   lotes.forEach((l) =>
@@ -159,6 +163,92 @@ function partos(lotes, cfg) {
     })
   );
   return r.sort((x, y) => x.data.localeCompare(y.data));
+}
+
+/* ------------------------------------------------- nascimentos e mortes */
+
+const CAT_MORTE = [
+  { k: "bezerro", nome: "Bezerro", grupo: "Bezerros" },
+  { k: "bezerra", nome: "Bezerra", grupo: "Bezerros" },
+  { k: "vaca", nome: "Vaca", grupo: "Vacas" },
+  { k: "novilha", nome: "Novilha", grupo: "Novilhas" },
+  { k: "touro", nome: "Touro", grupo: "Touros e bois" },
+  { k: "boi", nome: "Boi / garrote", grupo: "Touros e bois" },
+  { k: "outro", nome: "Outro", grupo: "Outros" },
+];
+const catMorte = (k) => CAT_MORTE.find((c) => c.k === k) || CAT_MORTE[6];
+const CAUSAS = ["Diarreia", "Pneumonia", "Tristeza / carrapato", "Problema no parto", "Picada de cobra", "Raio", "Acidente", "Fraqueza / magreza", "Causa desconhecida"];
+const sexoNome = (s, qtd = 1) => (s === "femea" ? (qtd !== 1 ? "fêmeas" : "fêmea") : (qtd !== 1 ? "machos" : "macho"));
+
+/* aplica um lançamento no lote (mãe parida, bezerro no lote, animal morto) e guarda no histórico */
+function aplicarEvento(d, ev) {
+  const { marcarMae, addBezerro, marcarAnimal, ...limpo } = ev;
+  const auto = {};
+  const lotes = d.lotes.map((l) => {
+    if (!ev.loteId || l.id !== ev.loteId) return l;
+    const nl = { ...l };
+    if (ev.tipo === "nascimento") {
+      if (marcarMae && ev.mae && nl.animais.some((a) => a.n === ev.mae)) {
+        nl.animais = nl.animais.map((a) =>
+          a.n === ev.mae ? { ...a, pariu: { data: ev.data, sexo: ev.sexo, bezerro: ev.animal || "" } } : a
+        );
+        auto.maeN = ev.mae;
+      }
+      if (addBezerro) {
+        const novos = Array.from({ length: ev.quantidade }, (_, i) => ({
+          id: ev.id + "-" + i,
+          n: ev.quantidade === 1 ? ev.animal || "" : "",
+          sexo: ev.sexo,
+          mae: ev.mae || "",
+          nasceu: ev.data,
+        }));
+        nl.bezerros = [...(nl.bezerros || []), ...novos];
+        auto.bezerros = novos.map((b) => b.id);
+      }
+    } else if (ev.bezerroId) {
+      nl.bezerros = (nl.bezerros || []).map((b) => (b.id === ev.bezerroId ? { ...b, morto: { data: ev.data, causa: ev.causa } } : b));
+      auto.bezerroMorto = ev.bezerroId;
+    } else if (marcarAnimal && ev.animal && nl.animais.some((a) => a.n === ev.animal && !a.morta)) {
+      nl.animais = nl.animais.map((a) => (a.n === ev.animal ? { ...a, morta: { data: ev.data, causa: ev.causa } } : a));
+      auto.animalN = ev.animal;
+    }
+    return nl;
+  });
+  return { ...d, lotes, eventos: [...(d.eventos || []), { ...limpo, auto }] };
+}
+
+/* apagar um lançamento desfaz o que ele mudou no lote */
+function reverterEvento(d, ev) {
+  const a = ev.auto || {};
+  const lotes = d.lotes.map((l) => {
+    if (!ev.loteId || l.id !== ev.loteId) return l;
+    const nl = { ...l };
+    if (a.maeN) nl.animais = nl.animais.map((x) => (x.n === a.maeN ? (({ pariu, ...r }) => r)(x) : x));
+    if (a.animalN) nl.animais = nl.animais.map((x) => (x.n === a.animalN ? (({ morta, ...r }) => r)(x) : x));
+    if (a.bezerros) nl.bezerros = (nl.bezerros || []).filter((b) => !a.bezerros.includes(b.id));
+    if (a.bezerroMorto) nl.bezerros = (nl.bezerros || []).map((b) => (b.id === a.bezerroMorto ? (({ morto, ...r }) => r)(b) : b));
+    return nl;
+  });
+  return { ...d, lotes, eventos: (d.eventos || []).filter((x) => x.id !== ev.id) };
+}
+
+function resumoEventos(eventos) {
+  const r = { nasc: 0, machos: 0, femeas: 0, mortes: 0, porGrupo: {}, porCausa: {}, bezerrosMortos: 0 };
+  eventos.forEach((e) => {
+    const q = Number(e.quantidade) || 1;
+    if (e.tipo === "nascimento") {
+      r.nasc += q;
+      if (e.sexo === "femea") r.femeas += q; else r.machos += q;
+    } else {
+      r.mortes += q;
+      const g = catMorte(e.categoria).grupo;
+      r.porGrupo[g] = (r.porGrupo[g] || 0) + q;
+      const c = (e.causa || "").trim() || "Sem causa anotada";
+      r.porCausa[c] = (r.porCausa[c] || 0) + q;
+      if (g === "Bezerros") r.bezerrosMortos += q;
+    }
+  });
+  return r;
 }
 
 const MES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
@@ -227,6 +317,7 @@ const ICONES = {
   semNuvem: <><path d="M17.5 19H7a5 5 0 0 1-1.6-9.74M9.5 6.3A6 6 0 0 1 19.5 11a4 4 0 0 1 1.8 6.1" /><path d="m3 3 18 18" /></>,
   seta: <path d="m9 18 6-6-6-6" />,
   alerta: <><path d="M12 3 2 20h20z" /><path d="M12 10v4" /><path d="M12 17h.01" /></>,
+  berco: <><path d="M12 21s-7-4.35-7-10a4 4 0 0 1 7-2.65A4 4 0 0 1 19 11c0 5.65-7 10-7 10z" /><path d="M12 11v4M10 13h4" /></>,
 };
 function Icone({ n, t = 20 }) {
   return (
@@ -242,6 +333,7 @@ const NAV = [
   { r: "animais", h: "#/animais", nome: "Animais", ic: "brinco" },
   { r: "manejo", h: "#/manejo", nome: "Manejo", ic: "curral" },
   { r: "indices", h: "#/indices", nome: "Índices", ic: "grafico" },
+  { r: "ocorrencias", h: "#/ocorrencias", nome: "Nascimentos e mortes", ic: "berco" },
   { r: "resumo", h: "#/resumo", nome: "Resumo", ic: "conversa" },
   { r: "exportar", h: "#/exportar", nome: "Exportar", ic: "baixar" },
   { r: "ajustes", h: "#/ajustes", nome: "Ajustes", ic: "ajustes" },
@@ -419,10 +511,12 @@ export default function App({ eu, sair, expirou }) {
     if (!de || !o || de.id === o.id) return;
     const tem = new Set(de.animais.map((a) => a.n));
     const vindos = o.animais.filter((a) => !tem.has(a.n)).map((a) => ({ ...a, origem: a.origem || o.codigo }));
+    const bezerrosVindos = (o.bezerros || []).map((b) => ({ ...b, origem: b.origem || o.codigo }));
     const soma = (k) => ((de.dgTotal && de.dgTotal[k]) || 0) + ((o.dgTotal && o.dgTotal[k]) || 0);
     const novo = {
       ...de,
       animais: [...de.animais, ...vindos],
+      bezerros: [...(de.bezerros || []), ...bezerrosVindos],
       cabecas: (Number(de.cabecas) || 0) + (Number(o.cabecas) || 0),
       dgTotal: de.dgTotal || o.dgTotal ? { prenhas: soma("prenhas"), vazias: soma("vazias") } : de.dgTotal,
       touro: de.touro || o.touro,
@@ -450,17 +544,20 @@ export default function App({ eu, sair, expirou }) {
       dgTotal: null,
       obs: `Separado do ${de.codigo} em ${longo(hojeISO())}. Confira as datas.`,
     };
+    const bezerrosVoltam = (de.bezerros || []).filter((b) => b.origem === j.codigo).map(({ origem, ...r }) => r);
     const restaurado = {
       ...base,
       id: String(Date.now()),
       codigo: j.codigo,
       animais: voltam,
+      bezerros: bezerrosVoltam,
       cabecas: Math.max(0, Number(j.qtd || 0) - voltam.length),
       juncoes: [],
     };
     const sobra = {
       ...de,
       animais: de.animais.filter((a) => a.origem !== j.codigo),
+      bezerros: (de.bezerros || []).filter((b) => b.origem !== j.codigo),
       cabecas: Math.max(0, (Number(de.cabecas) || 0) - Math.max(0, Number(j.qtd || 0) - voltam.length)),
       juncoes: (de.juncoes || []).filter((_, i) => i !== indice),
     };
@@ -469,6 +566,12 @@ export default function App({ eu, sair, expirou }) {
 
   const mudarLote = (id, fn) =>
     salvar({ ...d, lotes: d.lotes.map((l) => (l.id === id ? fn(l) : l)) });
+
+  const registrarEvento = (ev) => salvar(aplicarEvento(d, ev));
+  const apagarEvento = (id) => {
+    const ev = (d.eventos || []).find((e) => e.id === id);
+    if (ev) salvar(reverterEvento(d, ev));
+  };
 
   const agenda = useMemo(() => {
     if (!d) return [];
@@ -502,6 +605,7 @@ export default function App({ eu, sair, expirou }) {
         apagar={() => { salvar({ ...d, lotes: d.lotes.filter((x) => x.id !== lote.id) }); ir("#/"); }}
         juntar={juntar}
         desfazer={desfazer}
+        registrarEvento={registrarEvento}
       />
     ) : (
       <Pagina titulo="Lote não encontrado" voltar={{ h: "#/", nome: "Início" }}>
@@ -522,12 +626,13 @@ export default function App({ eu, sair, expirou }) {
   else if (r0 === "manejo") tela = <Manejo d={d} faz={faz} mudarLote={mudarLote} />;
   else if (r0 === "resumo") tela = <Resumo d={d} faz={faz} />;
   else if (r0 === "indices") tela = <Indices d={d} faz={faz} />;
+  else if (r0 === "ocorrencias") tela = <Ocorrencias d={d} faz={faz} registrar={registrarEvento} apagar={apagarEvento} />;
   else if (r0 === "exportar") tela = <Exportar d={d} faz={faz} salvar={salvar} />;
   else if (r0 === "ajustes") tela = <Ajustes d={d} salvar={salvar} eu={eu} sair={sair} />;
   else if (r0 === "mais") tela = <Mais sair={sair} eu={eu} />;
   else tela = <Inicio d={d} faz={faz} agenda={agenda} aba={aba} setAba={setAba} />;
 
-  const ativo = (r) => (r === "mais" ? ["mais", "resumo", "exportar", "ajustes"].includes(r0) : r === r0 || (r === "" && ["lote", "novo"].includes(r0)));
+  const ativo = (r) => (r === "mais" ? ["mais", "ocorrencias", "resumo", "exportar", "ajustes"].includes(r0) : r === r0 || (r === "" && ["lote", "novo"].includes(r0)));
 
   return (
     <div className="app">
@@ -628,6 +733,7 @@ function Inicio({ d, faz, agenda, aba, setAba }) {
         </div>
         <p className="meta">
           {faz(l.fazendaId).nome} · <strong>{l.pasto || "sem local"}</strong> · {cab(l)} {catDe(l) === "novilha" ? "novilhas" : "vacas"}
+          {bezerrosVivos(l).length > 0 && ` · ${bezerrosVivos(l).length} bezerros ao pé`}
         </p>
         {vizinhos(l).length > 0 && <p className="meta alerta-texto">No mesmo local que {vizinhos(l).join(", ")}</p>}
         {semNumeros(l) && (
@@ -765,7 +871,8 @@ function Inicio({ d, faz, agenda, aba, setAba }) {
 
 /* --------------------------------------------------------------- detalhe  */
 
-function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
+function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, registrarEvento }) {
+  const [lancar, setLancar] = useState(null); // 'nascimento' | 'morte' | {morteBezerro}
   const p = previsoes(lote, d.cfg);
   const [pasto, setPasto] = useState("");
   const [dataMov, setDataMov] = useState(hojeISO());
@@ -994,7 +1101,7 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
           </section>
 
           <section className="cartao">
-            <h2>Animais <span className="contador">{lote.animais.length}</span></h2>
+            <h2>Animais <span className="contador">{vivos(lote).length}</span></h2>
             {(semNumeros(lote) || lote.animais.length === 0) && (
               <div className="campo">
                 <label htmlFor="cabecas">Cabeças sem número lançado</label>
@@ -1029,7 +1136,7 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
             </div>
             <div className="animais">
               {lote.animais.map((a) => (
-                <button type="button" key={a.n} className={"animal " + a.s + (sel === a.n ? " sel" : "")}
+                <button type="button" key={a.n} className={"animal " + situacaoDe(a) + (sel === a.n ? " sel" : "")}
                   onClick={() => setSel(sel === a.n ? null : a.n)}>
                   {a.n}
                 </button>
@@ -1037,7 +1144,8 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
             </div>
             {lote.animais.length > 0 && (
               <p className="legenda">
-                <span className="ponto prenha" /> prenha <span className="ponto vazia" /> vazia <span className="ponto fora" /> fora do lote
+                <span className="ponto prenha" /> prenha <span className="ponto vazia" /> vazia <span className="ponto parida" /> parida
+                <span className="ponto fora" /> fora do lote <span className="ponto morta" /> morta
                 <span className="legenda-dica">· toque no número para ver a ficha</span>
               </p>
             )}
@@ -1077,6 +1185,56 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
                 Montar novo lote com as {vazias} vazias
               </button>
             )}
+          </section>
+
+          <section className="cartao">
+            <h2>Nascimentos e mortes</h2>
+            <div className="botoes">
+              <button type="button" className={lancar === "nascimento" ? "" : "fantasma"} onClick={() => setLancar(lancar === "nascimento" ? null : "nascimento")}>
+                Lançar nascimento
+              </button>
+              <button type="button" className={lancar === "morte" ? "" : "fantasma"} onClick={() => setLancar(lancar === "morte" ? null : "morte")}>
+                Lançar morte
+              </button>
+            </div>
+            {lancar && (
+              <FormOcorrencia
+                key={typeof lancar === "string" ? lancar : "b" + lancar.bezerroId}
+                d={d}
+                tipoInicial={typeof lancar === "string" ? lancar : "morte"}
+                loteFixo={lote}
+                bezerroInicial={typeof lancar === "object" ? lancar.bezerroId : null}
+                salvar={(ev) => { registrarEvento(ev); setLancar(null); }}
+                cancelar={() => setLancar(null)}
+              />
+            )}
+
+            {(lote.bezerros || []).length > 0 && (
+              <div className="bezerros">
+                <p className="rotulo-forte" style={{ marginTop: 16 }}>
+                  Bezerros ao pé: {bezerrosVivos(lote).length}
+                  {(() => {
+                    const v = bezerrosVivos(lote);
+                    const f = v.filter((b) => b.sexo === "femea").length;
+                    return v.length ? <span className="indice-info"> ({v.length - f} {sexoNome("macho", v.length - f)}, {f} {sexoNome("femea", f)})</span> : null;
+                  })()}
+                </p>
+                {(lote.bezerros || []).map((b) => (
+                  <div className={"linha-lista" + (b.morto ? " apagada" : "")} key={b.id}>
+                    <span className={"sexo " + b.sexo}>{b.sexo === "femea" ? "F" : "M"}</span>
+                    <span className="linha-nome">{b.n || "sem número"}</span>
+                    <span className="linha-info">
+                      nasceu {longo(b.nasceu)}{b.mae ? `, filho da ${b.mae}` : ""}
+                      {b.morto && <span className="alerta-texto">, morreu {longo(b.morto.data)}</span>}
+                    </span>
+                    {!b.morto && (
+                      <button type="button" className="fantasma mini perigo" onClick={() => setLancar({ bezerroId: b.id })}>Morreu</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="aviso">O histórico completo da fazenda fica em <a className="link" href="#/ocorrencias">Nascimentos e mortes</a>.</p>
           </section>
         </div>
 
@@ -1240,7 +1398,7 @@ function Curral({ lote, d, mudar, fechar }) {
     return () => { document.body.style.overflow = ""; };
   }, []);
 
-  const nomes = lote.animais.map((a) => a.n);
+  const nomes = vivos(lote).map((a) => a.n);
   const ok = lidos.filter((l) => l.tipo === "ok").map((l) => l.n);
   const estranhas = lidos.filter((l) => l.tipo === "estranha");
   const faltam = nomes.filter((n) => !ok.includes(n));
@@ -1303,7 +1461,7 @@ function Curral({ lote, d, mudar, fechar }) {
       ...l,
       conf: {
         ...(l.conf || {}),
-        [etapa]: { data: hojeISO(), presentes: ok, ausentes: faltam, total: l.animais.length },
+        [etapa]: { data: hojeISO(), presentes: ok, ausentes: faltam, total: vivos(l).length },
       },
       datas: { ...l.datas, [etapa]: { ...l.datas[etapa], feito: l.datas[etapa].feito || hojeISO() } },
     }));
@@ -1328,7 +1486,7 @@ function Curral({ lote, d, mudar, fechar }) {
 
         <div className="placar">
           <div>
-            <div className="n">{ok.length}<small> de {lote.animais.length}</small></div>
+            <div className="n">{ok.length}<small> de {nomes.length}</small></div>
             <div className="r">conferidas</div>
           </div>
           <div className={faltam.length ? "ruim" : "bom"}>
@@ -1781,7 +1939,7 @@ function Animais({ d, faz, mudarLote }) {
       if (loteId !== "todos" && l.id !== loteId) return;
       l.animais.forEach((a) => {
         const t = (a.touro || l.touro || "").trim();
-        if (sit !== "todas" && (a.s || "") !== sit) return;
+        if (sit !== "todas" && situacaoDe(a) !== sit) return;
         if (touro !== "todos" && t !== touro) return;
         if (busca.trim() && !a.n.includes(busca.trim())) return;
         r.push({
@@ -1844,7 +2002,9 @@ function Animais({ d, faz, mudarLote }) {
             <option value="">Sem resultado</option>
             <option value="prenha">Prenhas</option>
             <option value="vazia">Vazias</option>
+            <option value="parida">Paridas</option>
             <option value="fora">Fora do lote</option>
+            <option value="morta">Mortas</option>
           </select>
         </div>
         <div className="campo">
@@ -1877,7 +2037,7 @@ function Animais({ d, faz, mudarLote }) {
               <button type="button" className="item-animal-topo" onClick={() => setSel(aberta ? null : id)} aria-expanded={aberta}>
                 <span className="item-num">{x.a.n}</span>
                 <span className="item-lote">{x.l.codigo} · {faz(x.l.fazendaId).nome}</span>
-                <span className={"situacao " + (x.a.s || "sem")}>{SITUACAO[x.a.s || ""]}</span>
+                <span className={"situacao " + (situacaoDe(x.a) || "sem")}>{SITUACAO[situacaoDe(x.a)]}</span>
               </button>
               <p className="hist">
                 entrou {x.entrou ? longo(x.entrou) : "sem data"}
@@ -2484,6 +2644,399 @@ function Indices({ d, faz }) {
   );
 }
 
+/* ------------------------------------------------ nascimentos e mortes  */
+
+const descEvento = (e) => {
+  const q = Number(e.quantidade) || 1;
+  if (e.tipo === "nascimento") {
+    return `${q} ${q > 1 ? "bezerros" : e.sexo === "femea" ? "bezerra" : "bezerro"} (${sexoNome(e.sexo, q)})` +
+      (e.animal ? `, nº ${e.animal}` : "") + (e.mae ? `, mãe ${e.mae}` : "");
+  }
+  return (q > 1 ? `${q} × ` : "") + catMorte(e.categoria).nome + (e.animal ? ` nº ${e.animal}` : "") + (e.causa ? `, ${e.causa.toLowerCase()}` : "");
+};
+
+function FormOcorrencia({ d, tipoInicial, loteFixo, bezerroInicial, salvar, cancelar }) {
+  const bezFixo = loteFixo && bezerroInicial ? (loteFixo.bezerros || []).find((b) => b.id === bezerroInicial) : null;
+  const [tipo, setTipo] = useState(tipoInicial || "nascimento");
+  const [data, setData] = useState(hojeISO());
+  const [fazendaId, setFazendaId] = useState(loteFixo ? loteFixo.fazendaId : d.fazendas[0].id);
+  const [loteId, setLoteId] = useState(loteFixo ? loteFixo.id : "");
+  const [sexo, setSexo] = useState(bezFixo ? bezFixo.sexo : "");
+  const [mae, setMae] = useState("");
+  const [numero, setNumero] = useState(bezFixo ? bezFixo.n : "");
+  const [qtd, setQtd] = useState("1");
+  const [categoria, setCategoria] = useState(bezFixo ? (bezFixo.sexo === "femea" ? "bezerra" : "bezerro") : "bezerro");
+  const [causa, setCausa] = useState("");
+  const [obs, setObs] = useState("");
+  const [marcarMae, setMarcarMae] = useState(true);
+  const [addBezerro, setAddBezerro] = useState(true);
+  const [marcarAnimal, setMarcarAnimal] = useState(true);
+
+  const lote = d.lotes.find((l) => l.id === loteId) || null;
+  const lotesDaFazenda = d.lotes.filter((l) => l.fazendaId === fazendaId);
+  const prenhas = lote ? lote.animais.filter((a) => a.s === "prenha" && !a.pariu && !a.morta) : [];
+  const maeNoLote = lote && mae.trim() ? lote.animais.find((a) => a.n === mae.trim()) : null;
+  const quantidade = Math.max(1, parseInt(qtd, 10) || 1);
+  const num = numero.trim();
+  const bezerroAlvo = bezFixo || (lote && num ? bezerrosVivos(lote).find((b) => b.n === num) : null);
+  const animalAlvo = !bezerroAlvo && lote && num ? lote.animais.find((a) => a.n === num && !a.morta) : null;
+
+  const pode = tipo === "nascimento" ? !!sexo : !!categoria;
+
+  const enviar = () => {
+    if (!pode) return;
+    const nasc = tipo === "nascimento";
+    salvar({
+      id: String(Date.now()),
+      tipo,
+      data,
+      fazendaId: lote ? lote.fazendaId : fazendaId,
+      loteId: lote ? lote.id : null,
+      loteCodigo: lote ? lote.codigo : "",
+      quantidade: num ? 1 : quantidade,
+      sexo: nasc ? sexo : bezerroAlvo ? bezerroAlvo.sexo : "",
+      categoria: nasc ? (sexo === "femea" ? "bezerra" : "bezerro") : categoria,
+      animal: num,
+      mae: nasc ? mae.trim() : "",
+      causa: nasc ? "" : causa.trim(),
+      obs: obs.trim(),
+      bezerroId: !nasc && bezerroAlvo ? bezerroAlvo.id : null,
+      marcarMae: nasc && marcarMae && !!maeNoLote,
+      addBezerro: nasc && addBezerro && !!lote,
+      marcarAnimal: !nasc && marcarAnimal && !!animalAlvo,
+    });
+  };
+
+  return (
+    <div className="form-ocorrencia">
+      {!bezFixo && (
+        <Abas itens={[{ id: "nascimento", nome: "Nascimento" }, { id: "morte", nome: "Morte" }]} valor={tipo} mudar={setTipo} />
+      )}
+      {bezFixo && <p className="rotulo-forte">Morte do bezerro {bezFixo.n || "sem número"}{bezFixo.mae ? `, filho da ${bezFixo.mae}` : ""}</p>}
+
+      <div className="dupla" style={{ marginTop: 14 }}>
+        <div className="campo">
+          <label htmlFor="oc-data">Dia</label>
+          <input id="oc-data" type="date" value={data} onChange={(e) => setData(e.target.value)} />
+        </div>
+        {!loteFixo && (
+          <div className="campo">
+            <label htmlFor="oc-faz">Fazenda</label>
+            <select id="oc-faz" value={fazendaId} onChange={(e) => { setFazendaId(e.target.value); setLoteId(""); }}>
+              {d.fazendas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+            </select>
+          </div>
+        )}
+      </div>
+      {!loteFixo && (
+        <div className="campo">
+          <label htmlFor="oc-lote">Lote</label>
+          <select id="oc-lote" value={loteId} onChange={(e) => setLoteId(e.target.value)}>
+            <option value="">Nenhum, só no histórico da fazenda</option>
+            {lotesDaFazenda.map((l) => <option key={l.id} value={l.id}>{l.codigo} ({cab(l)} animais)</option>)}
+          </select>
+        </div>
+      )}
+
+      {tipo === "nascimento" ? (
+        <>
+          <div className="campo">
+            <label>Sexo</label>
+            <Abas itens={[{ id: "macho", nome: "Macho" }, { id: "femea", nome: "Fêmea" }]} valor={sexo} mudar={setSexo} />
+          </div>
+          <div className="campo">
+            <label htmlFor="oc-mae">Número da mãe</label>
+            <input id="oc-mae" inputMode="numeric" value={mae} onChange={(e) => setMae(e.target.value)} placeholder="opcional" />
+            {prenhas.length > 0 && (
+              <>
+                <p className="aviso">Prenhas deste lote que ainda não pariram, toque para escolher:</p>
+                <div className="animais" style={{ marginTop: 6 }}>
+                  {prenhas.slice(0, 80).map((a) => (
+                    <button type="button" key={a.n} className={"animal prenha" + (mae === a.n ? " sel" : "")} onClick={() => setMae(mae === a.n ? "" : a.n)}>{a.n}</button>
+                  ))}
+                </div>
+              </>
+            )}
+            {mae.trim() && lote && !maeNoLote && (
+              <p className="aviso">A vaca {mae.trim()} não está no {lote.codigo}. O nascimento entra só no histórico.</p>
+            )}
+          </div>
+          <div className="dupla">
+            <div className="campo">
+              <label htmlFor="oc-num">Número do bezerro</label>
+              <input id="oc-num" value={numero} onChange={(e) => setNumero(e.target.value)} placeholder="opcional" />
+            </div>
+            {!num && (
+              <div className="campo">
+                <label htmlFor="oc-qtd">Quantos nasceram</label>
+                <input id="oc-qtd" inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value)} />
+              </div>
+            )}
+          </div>
+          {lote && (
+            <div className="opcoes-auto">
+              {maeNoLote && (
+                <label className="marcador">
+                  <input type="checkbox" checked={marcarMae} onChange={(e) => setMarcarMae(e.target.checked)} />
+                  Marcar a vaca {maeNoLote.n} como parida
+                </label>
+              )}
+              <label className="marcador">
+                <input type="checkbox" checked={addBezerro} onChange={(e) => setAddBezerro(e.target.checked)} />
+                Colocar {quantidade > 1 && !num ? `os ${quantidade} bezerros` : "o bezerro"} no {lote.codigo}
+              </label>
+              <p className="aviso">Desmarque para lançar só no histórico, sem mexer no lote.</p>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {!bezFixo && (
+            <div className="campo">
+              <label htmlFor="oc-cat">O que morreu</label>
+              <select id="oc-cat" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+                {CAT_MORTE.map((c) => <option key={c.k} value={c.k}>{c.nome}</option>)}
+              </select>
+            </div>
+          )}
+          {!bezFixo && (
+            <div className="dupla">
+              <div className="campo">
+                <label htmlFor="oc-num">Número do animal</label>
+                <input id="oc-num" value={numero} onChange={(e) => setNumero(e.target.value)} placeholder="opcional" />
+              </div>
+              {!num && (
+                <div className="campo">
+                  <label htmlFor="oc-qtd">Quantos morreram</label>
+                  <input id="oc-qtd" inputMode="numeric" value={qtd} onChange={(e) => setQtd(e.target.value)} />
+                </div>
+              )}
+            </div>
+          )}
+          {!bezFixo && bezerroAlvo && <p className="aviso">É o bezerro {bezerroAlvo.n} do {lote.codigo}. Ele fica marcado como morto no lote.</p>}
+          {animalAlvo && (
+            <label className="marcador">
+              <input type="checkbox" checked={marcarAnimal} onChange={(e) => setMarcarAnimal(e.target.checked)} />
+              Marcar a {animalAlvo.n} como morta no {lote.codigo}
+            </label>
+          )}
+          <div className="campo">
+            <label htmlFor="oc-causa">Causa</label>
+            <input id="oc-causa" list="oc-causas" value={causa} onChange={(e) => setCausa(e.target.value)} placeholder="escolha ou escreva" />
+            <datalist id="oc-causas">{CAUSAS.map((c) => <option key={c} value={c} />)}</datalist>
+          </div>
+        </>
+      )}
+
+      <div className="campo">
+        <label htmlFor="oc-obs">Observação</label>
+        <input id="oc-obs" value={obs} onChange={(e) => setObs(e.target.value)} placeholder="opcional" />
+      </div>
+      <div className="botoes">
+        <button type="button" onClick={enviar} disabled={!pode}>
+          {tipo === "nascimento" ? "Lançar nascimento" : "Lançar morte"}
+        </button>
+        <button type="button" className="fantasma" onClick={cancelar}>Cancelar</button>
+        {tipo === "nascimento" && !sexo && <span className="aviso" style={{ marginTop: 0 }}>Escolha o sexo.</span>}
+      </div>
+    </div>
+  );
+}
+
+const PERIODOS = [
+  { id: "mes", nome: "Este mês" },
+  { id: "30", nome: "30 dias" },
+  { id: "ano", nome: "Este ano" },
+  { id: "tudo", nome: "Tudo" },
+];
+
+function Ocorrencias({ d, faz, registrar, apagar }) {
+  const [ondeId, setOndeId] = useState("todas");
+  const [periodo, setPeriodo] = useState("mes");
+  const [form, setForm] = useState(null);
+  const [filtroTipo, setFiltroTipo] = useState("todos");
+  const hoje = hojeISO();
+
+  const eventos = (d.eventos || [])
+    .filter((e) => ondeId === "todas" || e.fazendaId === ondeId)
+    .filter((e) =>
+      periodo === "tudo" ? true
+        : periodo === "mes" ? e.data.slice(0, 7) === hoje.slice(0, 7)
+        : periodo === "ano" ? e.data.slice(0, 4) === hoje.slice(0, 4)
+        : emDias(e.data) >= -30
+    )
+    .sort((a, b) => b.data.localeCompare(a.data) || b.id.localeCompare(a.id));
+  const r = resumoEventos(eventos);
+  const mortalidade = r.nasc > 0 ? Math.round((r.bezerrosMortos / r.nasc) * 1000) / 10 : null;
+  const lista = eventos.filter((e) => filtroTipo === "todos" || e.tipo === filtroTipo);
+
+  const meses = {};
+  eventos.forEach((e) => {
+    const k = e.data.slice(0, 7);
+    meses[k] = meses[k] || { nasc: 0, mortes: 0 };
+    if (e.tipo === "nascimento") meses[k].nasc += Number(e.quantidade) || 1;
+    else meses[k].mortes += Number(e.quantidade) || 1;
+  });
+  const listaMeses = Object.entries(meses).sort((a, b) => b[0].localeCompare(a[0]));
+  const maxMes = Math.max(1, ...listaMeses.map(([, v]) => Math.max(v.nasc, v.mortes)));
+
+  const onde = ondeId === "todas" ? "Todas as fazendas" : faz(ondeId).nome;
+  const nomePeriodo = PERIODOS.find((p) => p.id === periodo).nome.toLowerCase();
+
+  const texto = useMemo(() => {
+    let t = `*NASCIMENTOS E MORTES*\n_${onde} · ${nomePeriodo} · emitido ${curto(hojeISO())}_\n`;
+    t += `\n🐮 *Nasceram: ${r.nasc}*`;
+    if (r.nasc) t += ` (${r.machos} ${sexoNome("macho", r.machos)}, ${r.femeas} ${sexoNome("femea", r.femeas)})`;
+    t += `\n✝️ *Morreram: ${r.mortes}*\n`;
+    Object.entries(r.porGrupo).sort((a, b) => b[1] - a[1]).forEach(([g, n]) => { t += `   • ${g}: ${n}\n`; });
+    if (mortalidade !== null) t += `📉 Mortalidade de bezerros: ${mortalidade}% (${r.bezerrosMortos} mortos para ${r.nasc} nascidos)\n`;
+    const causas = Object.entries(r.porCausa).sort((a, b) => b[1] - a[1]);
+    if (causas.length) {
+      t += `\n*Causas das mortes*\n` + causas.map(([c, n]) => `   • ${c}: ${n}`).join("\n") + "\n";
+    }
+    if (eventos.length) {
+      t += `\n*Lançamentos*\n`;
+      eventos.slice(0, 20).forEach((e) => {
+        t += `${curto(e.data)} ${e.tipo === "nascimento" ? "🟢" : "🔴"} ${descEvento(e)}${e.loteCodigo ? ` (${e.loteCodigo})` : ""}\n`;
+      });
+      if (eventos.length > 20) t += `_e mais ${eventos.length - 20}_\n`;
+    } else {
+      t += `\nNenhum lançamento neste período.\n`;
+    }
+    return t.trim();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d, ondeId, periodo]);
+
+  return (
+    <Pagina
+      titulo="Nascimentos e mortes"
+      sub="Histórico da fazenda, com resumo para mandar no grupo"
+      acoes={
+        <>
+          <button type="button" onClick={() => setForm(form === "nascimento" ? null : "nascimento")}>Lançar nascimento</button>
+          <button type="button" className="fantasma" onClick={() => setForm(form === "morte" ? null : "morte")}>Lançar morte</button>
+        </>
+      }
+    >
+      {form && (
+        <section className="cartao">
+          <FormOcorrencia key={form} d={d} tipoInicial={form}
+            salvar={(ev) => { registrar(ev); setForm(null); }} cancelar={() => setForm(null)} />
+        </section>
+      )}
+
+      <div className="filtros-linha">
+        <Abas itens={[{ id: "todas", nome: "Todas" }, ...d.fazendas]} valor={ondeId} mudar={setOndeId} />
+        <Abas itens={PERIODOS} valor={periodo} mudar={setPeriodo} />
+      </div>
+
+      <div className="numeros">
+        <div className="numero bom">
+          <span className="numero-rot">Nasceram</span>
+          <span className="numero-val">{r.nasc}</span>
+          <span className="numero-sub">{r.machos} {sexoNome("macho", r.machos)}, {r.femeas} {sexoNome("femea", r.femeas)}</span>
+        </div>
+        <div className="numero ruim">
+          <span className="numero-rot">Morreram</span>
+          <span className="numero-val">{r.mortes}</span>
+          <span className="numero-sub">{r.bezerrosMortos} {r.bezerrosMortos === 1 ? "bezerro" : "bezerros"}</span>
+        </div>
+        <div className="numero">
+          <span className="numero-rot">Mortalidade de bezerros</span>
+          <span className="numero-val">{mortalidade === null ? "—" : mortalidade + "%"}</span>
+          <span className="numero-sub">
+            {mortalidade === null
+              ? "sem nascimento no período"
+              : `${r.bezerrosMortos} ${r.bezerrosMortos === 1 ? "morto" : "mortos"} para ${r.nasc} ${r.nasc === 1 ? "nascido" : "nascidos"}`}
+          </span>
+        </div>
+        <div className="numero destaque">
+          <span className="numero-rot">Saldo</span>
+          <span className="numero-val">{r.nasc - r.mortes > 0 ? "+" : ""}{r.nasc - r.mortes}</span>
+          <span className="numero-sub">nascidos menos mortos</span>
+        </div>
+      </div>
+
+      <div className="colunas">
+        <div className="coluna">
+          <section className="cartao">
+            <div className="cartao-topo">
+              <h2>Lançamentos <span className="contador">{lista.length}</span></h2>
+              <Abas itens={[{ id: "todos", nome: "Todos" }, { id: "nascimento", nome: "Nascimentos" }, { id: "morte", nome: "Mortes" }]}
+                valor={filtroTipo} mudar={setFiltroTipo} />
+            </div>
+            {lista.length === 0 && <p className="vazio" style={{ marginTop: 10 }}>Nada lançado neste período.</p>}
+            {lista.map((e) => (
+              <div className={"evento " + e.tipo} key={e.id}>
+                <span className="evento-dia"><b>{e.data.slice(8, 10)}</b><small>{MES_C[Number(e.data.slice(5, 7)) - 1]}</small></span>
+                <div className="evento-corpo">
+                  <span className="evento-tipo">{e.tipo === "nascimento" ? "Nascimento" : "Morte"}</span>
+                  <span className="evento-desc">{descEvento(e)}</span>
+                  <span className="evento-onde">
+                    {faz(e.fazendaId).nome}
+                    {e.loteCodigo ? <> · {d.lotes.some((l) => l.id === e.loteId) ? <a className="link" href={"#/lote/" + e.loteId}>{e.loteCodigo}</a> : e.loteCodigo}</> : ""}
+                    {e.obs ? ` · ${e.obs}` : ""}
+                  </span>
+                </div>
+                <button type="button" className="fantasma mini perigo" onClick={() => {
+                  const extra = e.auto && (e.auto.maeN || e.auto.bezerros || e.auto.animalN || e.auto.bezerroMorto)
+                    ? " O que ele mudou no lote também volta como era." : "";
+                  if (window.confirm(`Apagar este lançamento?${extra}`)) apagar(e.id);
+                }}>Apagar</button>
+              </div>
+            ))}
+          </section>
+        </div>
+
+        <div className="coluna">
+          <section className="cartao">
+            <h2>Mortes por categoria</h2>
+            {Object.keys(r.porGrupo).length === 0 && <p className="vazio">Nenhuma morte neste período.</p>}
+            {Object.entries(r.porGrupo).sort((a, b) => b[1] - a[1]).map(([g, n]) => (
+              <Indice key={g} nome={g} valor={n} cor="var(--ruim)" />
+            ))}
+          </section>
+
+          <section className="cartao">
+            <h2>Causas</h2>
+            {Object.keys(r.porCausa).length === 0 && <p className="vazio">Aparece aqui quando lançar uma morte.</p>}
+            {Object.entries(r.porCausa).sort((a, b) => b[1] - a[1]).map(([c, n]) => (
+              <Indice key={c} nome={c} valor={n} />
+            ))}
+          </section>
+
+          <section className="cartao">
+            <h2>Mês a mês</h2>
+            {listaMeses.length === 0 && <p className="vazio">Sem lançamentos no período.</p>}
+            {listaMeses.length > 0 && (
+              <p className="legenda" style={{ marginTop: 0, marginBottom: 6 }}>
+                <span className="ponto prenha" /> nasceram <span className="ponto vazia" /> morreram
+              </p>
+            )}
+            {listaMeses.map(([k, v]) => (
+              <div className="mes-barras" key={k}>
+                <span className="mes-nome">{nomeMes(k + "-01")}</span>
+                <div className="mes-linha" title={`${v.nasc} nasceram`}>
+                  <span className="mes-barra nasc" style={{ width: (v.nasc / maxMes) * 100 + "%" }} /><b>{v.nasc}</b>
+                </div>
+                <div className="mes-linha" title={`${v.mortes} morreram`}>
+                  <span className="mes-barra morte" style={{ width: (v.mortes / maxMes) * 100 + "%" }} /><b>{v.mortes}</b>
+                </div>
+              </div>
+            ))}
+          </section>
+        </div>
+      </div>
+
+      <section className="cartao">
+        <h2>Resumo para o grupo</h2>
+        <div className="resumo" style={{ marginTop: 0, boxShadow: "none" }}>{texto}</div>
+        <Copiar texto={texto} />
+      </section>
+    </Pagina>
+  );
+}
+
 /* -------------------------------------------------------------- exportar  */
 
 function Exportar({ d, faz, salvar }) {
@@ -2547,6 +3100,17 @@ function Exportar({ d, faz, salvar }) {
       );
       return l.join("\n");
     }
+    if (tipo === "ocorrencias") {
+      const l = ["Data;Tipo;Fazenda;Lote;Categoria;Quantidade;Numero;Mae;Sexo;Causa;Observacao"];
+      [...(d.eventos || [])].sort((a, b) => a.data.localeCompare(b.data)).forEach((e) => {
+        l.push([
+          longo(e.data), e.tipo === "nascimento" ? "nascimento" : "morte", faz(e.fazendaId).nome, e.loteCodigo || "",
+          catMorte(e.categoria).nome, e.quantidade || 1, e.animal || "", e.mae || "",
+          e.sexo ? sexoNome(e.sexo) : "", (e.causa || "").replace(/[;\n]/g, " "), (e.obs || "").replace(/[;\n]/g, " "),
+        ].join(";"));
+      });
+      return l.join("\n");
+    }
     const l = ["Fazenda;Lote;Local;Animal;Entrou;VeioDoLote;Inseminada;Touro;Situacao;PartoPrevisto"];
     d.lotes.forEach((x) =>
       x.animais.forEach((a) =>
@@ -2554,7 +3118,7 @@ function Exportar({ d, faz, salvar }) {
           faz(x.fazendaId).nome, x.codigo, x.pasto, a.n,
           entradaDe(a, x) ? longo(entradaDe(a, x)) : "", a.origem || "",
           a.dataIA ? longo(a.dataIA) : "", a.touro || x.touro || "",
-          a.s || "sem resultado", partoDe(a, x, d.cfg) ? longo(partoDe(a, x, d.cfg)) : "",
+          SITUACAO[situacaoDe(a)], partoDe(a, x, d.cfg) ? longo(partoDe(a, x, d.cfg)) : "",
         ].join(";"))
       )
     );
@@ -2581,6 +3145,7 @@ function Exportar({ d, faz, salvar }) {
           { id: "lotes", nome: "Um lote por linha" },
           { id: "animais", nome: "Um animal por linha" },
           { id: "manejos", nome: "Manejos" },
+          { id: "ocorrencias", nome: "Nascimentos e mortes" },
           { id: "backup", nome: "Backup" },
         ]}
         valor={tipo} mudar={setTipo} />
