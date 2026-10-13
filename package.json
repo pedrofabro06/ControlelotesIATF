@@ -1,0 +1,25 @@
+{
+  "name": "controle-lotes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Controle de lotes de IATF: agenda, curral, manejo, toque e índices",
+  "main": "server.js",
+  "scripts": {
+    "dev": "vite",
+    "dev:api": "node --watch server.js",
+    "build": "vite build",
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "^4.3.4",
+    "bcryptjs": "^3.0.3",
+    "better-sqlite3": "^13.0.3",
+    "express": "^5.2.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vite": "^6.0.7"
+  }
+}
