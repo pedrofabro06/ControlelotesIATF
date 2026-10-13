@@ -27,15 +27,15 @@ function Entrar({ entrou }) {
   return (
     <div className="entrada">
       <form className="entrada-cartao" onSubmit={enviar}>
-        <div className="marca marca-grande">
-          <span className="marca-ic">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 2.5 19.5 8v11a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 19V8z" /><circle cx="12" cy="8" r="1.4" /><path d="M9 15h6" />
-            </svg>
-          </span>
+        <div className="entrada-marca">
+          <img src="/logo.png" alt="" className="entrada-logo" width="128" height="128" />
+          <p className="entrada-fabro">FABRO</p>
+          <p className="entrada-tag">Fruticultura e Agropecuária</p>
         </div>
-        <h1>Controle de Lotes</h1>
-        <p className="sub">IATF, curral, manejo e toque, tudo num lugar só.</p>
+        <div className="entrada-titulo">
+          <h1>Controle de Lotes</h1>
+          <p className="sub">IATF, curral, manejo e toque, tudo num lugar só.</p>
+        </div>
         <div className="campo">
           <label htmlFor="u">Usuário</label>
           <input id="u" autoComplete="username" autoCapitalize="none" value={usuario} onChange={(e) => setUsuario(e.target.value)} required />

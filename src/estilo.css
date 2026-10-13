@@ -1,31 +1,44 @@
 /* ============================================================ tokens */
 
 :root {
-  --fundo: #F3F1EB;
+  /* cores da logo Fabro */
+  --fabro: #00843D;
+  --fabro-escuro: #0A5C30;
+  --fabro-claro: #6DBE45;
+  --fabro-fundo: #E4F3E6;
+  --abacaxi: #F5B400;
+  --sol: #F9E000;
+  --arco: linear-gradient(90deg, #F9E000 0%, #9CCB3B 35%, #00843D 75%);
+
+  --fundo: #F1F5EE;
   --papel: #FFFFFF;
-  --papel-2: #F8F6F1;
-  --tinta: #1C211E;
-  --tinta-2: #4E5650;
-  --tinta-3: #7D847E;
-  --linha: #E3E0D7;
-  --linha-forte: #C9C5B8;
+  --papel-2: #F5F8F2;
+  --tinta: #16231A;
+  --tinta-2: #44554A;
+  --tinta-3: #718078;
+  --linha: #DDE6D9;
+  --linha-forte: #C0CDBB;
 
-  --topo: #1F2A24;
-  --topo-tinta: #E8ECE6;
-  --topo-suave: #9FB0A5;
+  --topo: #FFFFFF;
+  --topo-tinta: #16231A;
+  --topo-suave: #44554A;
+  --destaque: #0A5C30;
+  --destaque-tinta: #FFFFFF;
+  --destaque-suave: #B9DDB0;
+  --destaque-valor: #F9E000;
 
-  --marca: #E9A23B;
-  --marca-tinta: #1F2A24;
-  --acao: #1F2A24;
+  --marca: #F5B400;
+  --marca-tinta: #16231A;
+  --acao: #00843D;
   --acao-tinta: #FFFFFF;
 
   --e-d0: #2F6690;
   --e-ret: #C27C0E;
   --e-ia: #B23A6E;
-  --e-dg: #2E7D4F;
+  --e-dg: #00843D;
 
-  --bom: #2E7D4F;
-  --bom-fundo: #E2F1E7;
+  --bom: #00843D;
+  --bom-fundo: #E4F3E6;
   --ruim: #B8372F;
   --ruim-fundo: #FBE4E1;
   --atencao: #A86A06;
@@ -49,9 +62,14 @@
     --tinta-3: #87918A;
     --linha: #2E3631;
     --linha-forte: #45504A;
-    --topo: #0C0F0D;
-    --acao: #E9EDE9;
-    --acao-tinta: #121614;
+    --topo: #141D17;
+    --topo-tinta: #E9EDE9;
+    --topo-suave: #B4BDB6;
+    --destaque: #0E3B22;
+    --destaque-suave: #9CC79A;
+    --fabro-fundo: #1A3323;
+    --acao: #3FAE5C;
+    --acao-tinta: #0D1A11;
     --e-d0: #6FA6D6;
     --e-ret: #E3A43C;
     --e-ia: #E07AA6;
@@ -75,9 +93,14 @@
   --tinta-3: #87918A;
   --linha: #2E3631;
   --linha-forte: #45504A;
-  --topo: #0C0F0D;
-  --acao: #E9EDE9;
-  --acao-tinta: #121614;
+  --topo: #141D17;
+  --topo-tinta: #E9EDE9;
+  --topo-suave: #B4BDB6;
+  --destaque: #0E3B22;
+  --destaque-suave: #9CC79A;
+  --fabro-fundo: #1A3323;
+  --acao: #3FAE5C;
+  --acao-tinta: #0D1A11;
   --e-d0: #6FA6D6;
   --e-ret: #E3A43C;
   --e-ia: #E07AA6;
@@ -196,18 +219,23 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 
 .app { min-height: 100vh; display: flex; flex-direction: column; }
 
-.barra-topo { background: var(--topo); color: var(--topo-tinta); position: sticky; top: 0; z-index: 40; }
-.barra-dentro { max-width: 1180px; margin: 0 auto; padding: 0 20px; height: 60px; display: flex; align-items: center; gap: 22px; }
-.marca { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: -.02em; font-size: 16px; color: #fff; flex: none; }
-.marca-ic { width: 34px; height: 34px; border-radius: 10px; background: var(--marca); color: var(--marca-tinta); display: grid; place-items: center; }
+.barra-topo { background: var(--topo); color: var(--topo-tinta); position: sticky; top: 0; z-index: 40; box-shadow: 0 1px 0 var(--linha); }
+.barra-topo::after { content: ""; position: absolute; left: 0; right: 0; bottom: -3px; height: 3px; background: var(--arco); }
+.barra-dentro { max-width: 1180px; margin: 0 auto; padding: 0 20px; height: 66px; display: flex; align-items: center; gap: 22px; }
+.marca { display: flex; align-items: center; gap: 10px; color: var(--topo-tinta); flex: none; }
+.marca-logo { width: 44px; height: 44px; object-fit: contain; flex: none; }
+.marca-texto { display: flex; flex-direction: column; line-height: 1; }
+.marca-texto b { font-family: 'Montserrat', var(--fonte); font-weight: 900; font-size: 21px; letter-spacing: .01em; color: var(--fabro); }
+.marca-texto small { font-size: 11.5px; font-weight: 700; color: var(--topo-suave); letter-spacing: .02em; margin-top: 3px; }
 .nav-topo { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .nav-topo::-webkit-scrollbar { display: none; }
 .nav-item { padding: 8px 12px; border-radius: 8px; font-size: 14px; font-weight: 600; color: var(--topo-suave); white-space: nowrap; }
-.nav-item:hover { color: #fff; background: rgba(255, 255, 255, .07); }
-.nav-item.on { color: #fff; background: rgba(255, 255, 255, .12); }
-.estado { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--topo-suave); flex: none; }
-.estado.salvando { color: #fff; }
-.estado.offline { color: #F5C26B; }
+.nav-item:hover { color: var(--topo-tinta); background: var(--papel-2); }
+.nav-item.on { color: var(--fabro-escuro); background: var(--fabro-fundo); font-weight: 700; }
+.estado { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--tinta-3); flex: none; }
+.estado.ok svg { color: var(--fabro); }
+.estado.salvando { color: var(--topo-tinta); }
+.estado.offline { color: var(--atencao); }
 
 .faixa-erro, .faixa-aviso {
   max-width: 1180px; width: calc(100% - 40px); margin: 14px auto 0;
@@ -252,9 +280,9 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 .numero-rot { font-size: 12px; font-weight: 700; color: var(--tinta-3); text-transform: uppercase; letter-spacing: .05em; }
 .numero-val { font-size: 30px; font-weight: 800; letter-spacing: -.03em; line-height: 1.15; }
 .numero-sub { font-size: 13px; color: var(--tinta-3); }
-.numero.destaque { background: var(--topo); border-color: var(--topo); color: #fff; }
-.numero.destaque .numero-rot, .numero.destaque .numero-sub { color: var(--topo-suave); }
-.numero.destaque .numero-val { color: var(--marca); }
+.numero.destaque { background: var(--destaque); border-color: var(--destaque); color: var(--destaque-tinta); background-image: radial-gradient(circle at 110% -20%, rgba(249, 224, 0, .22), transparent 55%); }
+.numero.destaque .numero-rot, .numero.destaque .numero-sub { color: var(--destaque-suave); }
+.numero.destaque .numero-val { color: var(--destaque-valor); }
 .numero.ruim .numero-sub { color: var(--ruim); font-weight: 700; }
 .numero.ruim::before, .numero.bom::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--ruim); }
 .numero.bom::before { background: var(--bom); }
@@ -480,12 +508,21 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 
 /* ============================================================ entrada */
 
-.entrada { min-height: 100vh; display: grid; place-items: center; padding: 20px 16px; background: var(--topo); background-image: radial-gradient(rgba(255, 255, 255, .06) 1px, transparent 1px); background-size: 22px 22px; }
-.entrada-cartao { width: 100%; max-width: 380px; background: var(--papel); border-radius: 20px; padding: 30px 26px; box-shadow: 0 20px 60px rgba(0, 0, 0, .35); }
-.entrada-cartao h1 { font-size: 26px; margin-top: 16px; }
-.entrada-cartao .sub { margin-bottom: 22px; }
+.entrada {
+  min-height: 100vh; display: grid; place-items: center; padding: 24px 16px;
+  background: radial-gradient(circle at 15% 0%, rgba(249, 224, 0, .35), transparent 45%),
+              radial-gradient(circle at 100% 100%, rgba(109, 190, 69, .45), transparent 50%),
+              linear-gradient(160deg, #0A5C30 0%, #00843D 100%);
+}
+.entrada-cartao { width: 100%; max-width: 400px; background: var(--papel); border-radius: 22px; padding: 30px 26px 26px; box-shadow: 0 24px 60px rgba(0, 40, 15, .4); position: relative; overflow: hidden; }
+.entrada-cartao::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 5px; background: var(--arco); }
+.entrada-marca { text-align: center; }
+.entrada-logo { width: 128px; height: 128px; object-fit: contain; display: block; margin: 0 auto; }
+.entrada-fabro { font-family: 'Montserrat', var(--fonte); font-weight: 900; font-size: 40px; letter-spacing: .02em; line-height: 1; color: var(--fabro); margin-top: 6px; }
+.entrada-tag { font-family: 'Montserrat', var(--fonte); font-weight: 700; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--tinta-2); margin-top: 6px; }
+.entrada-titulo { text-align: center; border-top: 1px solid var(--linha); margin-top: 20px; padding-top: 18px; margin-bottom: 20px; }
+.entrada-titulo h1 { font-size: 22px; }
 .entrada-cartao .erro-texto { margin-bottom: 12px; }
-.marca-grande .marca-ic { width: 52px; height: 52px; border-radius: 14px; }
 
 /* ============================================================ celular */
 
@@ -501,8 +538,9 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
   h1 { font-size: 24px; }
   .barra-dentro { height: 54px; padding: 0 16px; gap: 12px; }
   .nav-topo { display: none; }
-  .marca { flex: 1; font-size: 15px; }
-  .marca-ic { width: 30px; height: 30px; border-radius: 9px; }
+  .marca { flex: 1; }
+  .marca-logo { width: 38px; height: 38px; }
+  .marca-texto b { font-size: 19px; }
   .conteudo { padding: 18px 16px calc(96px + env(safe-area-inset-bottom)); }
   .faixa-erro, .faixa-aviso { width: calc(100% - 32px); }
 
@@ -514,8 +552,8 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
     box-shadow: 0 -4px 18px rgba(0, 0, 0, .06);
   }
   .nav-baixo-item { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; border-radius: 10px; font-size: 11.5px; font-weight: 700; color: var(--tinta-3); }
-  .nav-baixo-item.on { color: var(--tinta); }
-  .nav-baixo-item.on svg { background: var(--marca); color: var(--marca-tinta); border-radius: 99px; padding: 2px 12px; width: 48px; box-sizing: content-box; height: 22px; margin: -2px 0; }
+  .nav-baixo-item.on { color: var(--fabro-escuro); }
+  .nav-baixo-item.on svg { background: var(--fabro-fundo); color: var(--fabro); border-radius: 99px; padding: 2px 12px; width: 48px; box-sizing: content-box; height: 22px; margin: -2px 0; }
 
   .pagina-topo { margin-bottom: 16px; align-items: flex-start; }
   .pagina-topo .acoes { width: 100%; }

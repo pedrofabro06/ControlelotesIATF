@@ -534,8 +534,11 @@ export default function App({ eu, sair, expirou }) {
       <header className="barra-topo">
         <div className="barra-dentro">
           <a href="#/" className="marca">
-            <span className="marca-ic"><Icone n="brinco" t={19} /></span>
-            <span className="marca-nome">Controle de Lotes</span>
+            <img src="/logo.png" alt="" className="marca-logo" width="40" height="40" />
+            <span className="marca-texto">
+              <b>FABRO</b>
+              <small>Controle de Lotes</small>
+            </span>
           </a>
           <nav className="nav-topo" aria-label="Principal">
             {NAV.map((n) => (
