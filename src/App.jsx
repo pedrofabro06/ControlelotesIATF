@@ -2909,12 +2909,18 @@ function Estoque({ d, salvar }) {
           const n = nec[p.id] || { lotes: 0, projecoes: 0 };
           const precisa = n.lotes + n.projecoes;
           const sobra = saldo - precisa;
-          const pa = porAnimal(p.id, "vaca");
+          const pv = porAnimal(p.id, "vaca");
+          const pn = porAnimal(p.id, "novilha");
+          const daPara = [
+            pv > 0 ? `${Math.floor(Math.max(0, saldo) / pv)} vacas` : null,
+            pn > 0 ? `${Math.floor(Math.max(0, saldo) / pn)} novilhas` : null,
+          ].filter(Boolean);
           return (
             <div className={"produto" + (saldo < 0 || sobra < 0 ? " falta" : "")} key={p.id}>
               <span className="produto-nome">{p.nome}</span>
               <span className="produto-saldo">{fmtQtd(saldo)} <small>{UNIDADES[p.unidade]}</small></span>
-              {pa > 0 && saldo > 0 && <span className="produto-info">dá para {Math.floor(saldo / pa)} vacas</span>}
+              {daPara.length > 0 && <span className="produto-info">dá para {daPara.join(" ou ")}</span>}
+              {daPara.length === 0 && saldo > 0 && <span className="produto-info">ainda não está no protocolo</span>}
               {precisa > 0 && (
                 <span className="produto-info">
                   vai usar {fmtQtd(precisa)}
