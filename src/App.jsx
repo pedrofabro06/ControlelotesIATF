@@ -2915,21 +2915,31 @@ function Estoque({ d, salvar }) {
             pv > 0 ? `${Math.floor(Math.max(0, saldo) / pv)} vacas` : null,
             pn > 0 ? `${Math.floor(Math.max(0, saldo) / pn)} novilhas` : null,
           ].filter(Boolean);
+          /* converte uma quantidade em doses, usando o que o protocolo usa por animal */
+          const emDoses = (q) => {
+            if (p.unidade === "dose" || p.unidade === "un") return null;
+            const partes = [];
+            if (pv > 0) partes.push(`${Math.floor(q / pv)} ${pn > 0 && pn !== pv ? "doses de vaca" : "doses"}`);
+            if (pn > 0 && pn !== pv) partes.push(`${Math.floor(q / pn)} de novilha`);
+            return partes.length ? partes.join(", ") : null;
+          };
           return (
             <div className={"produto" + (saldo < 0 || sobra < 0 ? " falta" : "")} key={p.id}>
               <span className="produto-nome">{p.nome}</span>
               <span className="produto-saldo">{fmtQtd(saldo)} <small>{UNIDADES[p.unidade]}</small></span>
-              {daPara.length > 0 && <span className="produto-info">dá para {daPara.join(" ou ")}</span>}
+              {saldo > 0 && emDoses(saldo) && <span className="produto-doses">= {emDoses(saldo)}</span>}
+              {daPara.length > 0 && saldo > 0 && !emDoses(saldo) && <span className="produto-info">dá para {daPara.join(" ou ")}</span>}
               {daPara.length === 0 && saldo > 0 && <span className="produto-info">ainda não está no protocolo</span>}
               {precisa > 0 && (
                 <span className="produto-info">
-                  vai usar {fmtQtd(precisa)}
+                  vai usar {fmtQtd(precisa)} {UNIDADES[p.unidade]}
                   {n.lotes > 0 && n.projecoes > 0 ? ` (${fmtQtd(n.lotes)} nos lotes, ${fmtQtd(n.projecoes)} nas projeções)` : n.projecoes > 0 ? " nas projeções" : " nos lotes"}
                 </span>
               )}
               {precisa > 0 && (
                 <span className={"produto-status " + (sobra < 0 ? "ruim" : "bom")}>
-                  {sobra < 0 ? `falta ${fmtQtd(-sobra)}` : `sobra ${fmtQtd(sobra)}`}
+                  {sobra < 0 ? `falta ${fmtQtd(-sobra)} ${UNIDADES[p.unidade]}` : `sobra ${fmtQtd(sobra)} ${UNIDADES[p.unidade]}`}
+                  {emDoses(Math.abs(sobra)) && ` = ${emDoses(Math.abs(sobra))}`}
                 </span>
               )}
             </div>
