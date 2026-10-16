@@ -403,6 +403,60 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 .linha-nome { font-weight: 700; }
 .linha-info { flex: 1; font-size: 13.5px; color: var(--tinta-3); min-width: 120px; }
 
+/* ============================================================ nome do lote, troca de número */
+
+.titulo-linha > .fantasma.mini { min-height: 30px; padding: 3px 10px; font-size: 12.5px; }
+.renomear { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.renomear input { width: 180px; font-size: 22px; font-weight: 800; min-height: 44px; padding: 4px 10px; }
+.passo-estoque { display: flex; align-items: flex-start; gap: 5px; font-size: 12.5px; color: var(--tinta-3); margin-top: 3px; line-height: 1.4; }
+.passo-estoque svg { flex: none; margin-top: 2px; }
+.passo-estoque.saiu { color: var(--fabro-escuro); }
+.troca-numero { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--linha); }
+.troca-numero .marcador { margin: 10px 0 0; font-size: 13.5px; }
+.troca-numero .erro-texto { margin-top: 8px; }
+
+/* ============================================================ projeções */
+
+.projecoes .cartao-topo h2 { flex-wrap: wrap; }
+.form-projecao { margin: 12px 0 6px; padding: 14px; background: var(--papel-2); border: 1px solid var(--linha); border-radius: 12px; }
+.projecao { display: flex; gap: 14px; padding: 12px 0; border-top: 1px solid var(--linha); align-items: flex-start; }
+.projecoes .aviso + .projecao, .form-projecao + .projecao { border-top: none; }
+.projecao-corpo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.projecao-titulo { font-size: 15px; }
+.projecao-titulo b { font-weight: 800; }
+.projecao .botoes { margin-top: 6px; }
+.faixa-estoque { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--atencao-fundo); font-size: 13.5px; line-height: 1.45; }
+.faixa-estoque svg { color: var(--atencao); flex: none; margin-top: 1px; }
+
+/* ============================================================ estoque */
+
+.estoque-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-bottom: 4px; }
+.produto { background: var(--papel); border: 1px solid var(--linha); border-radius: var(--raio); box-shadow: var(--sombra); padding: 14px 16px; display: flex; flex-direction: column; gap: 3px; position: relative; overflow: hidden; }
+.produto::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--bom); }
+.produto.falta::before { background: var(--ruim); }
+.produto-nome { font-size: 13.5px; font-weight: 700; color: var(--tinta-2); }
+.produto-saldo { font-size: 28px; font-weight: 800; letter-spacing: -.03em; line-height: 1.15; }
+.produto-saldo small { font-size: 14px; color: var(--tinta-3); font-weight: 600; letter-spacing: 0; }
+.produto-info { font-size: 12.5px; color: var(--tinta-3); }
+.produto-status { align-self: flex-start; margin-top: 4px; font-size: 12px; font-weight: 800; padding: 2px 9px; border-radius: 99px; }
+.produto-status.bom { background: var(--bom-fundo); color: var(--bom); }
+.produto-status.ruim { background: var(--ruim-fundo); color: var(--ruim); }
+
+.mov { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--linha); }
+.dobra + .mov, .dobra + .vazio + .mov { border-top: none; margin-top: 6px; }
+.mov-qtd { width: 84px; flex: none; font-size: 17px; font-weight: 800; color: var(--ruim); }
+.mov.mov-entrada .mov-qtd { color: var(--bom); }
+.mov.mov-ajuste .mov-qtd { color: var(--atencao); }
+.mov-qtd small { font-size: 11.5px; font-weight: 600; color: var(--tinta-3); }
+.mov-corpo { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14.5px; }
+
+.uso-tabela { display: flex; flex-direction: column; gap: 6px; }
+.uso-linha { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) 64px 64px 34px; gap: 6px; align-items: center; }
+.uso-linha select, .uso-linha input { min-height: 38px; padding: 6px 8px; font-size: 13.5px; }
+.uso-linha input { text-align: center; }
+.uso-cab { font-size: 11.5px; font-weight: 700; color: var(--tinta-3); text-transform: uppercase; letter-spacing: .04em; }
+.uso-linha .mini { min-width: 34px; padding: 4px; }
+
 /* ============================================================ curral */
 
 .curral { position: fixed; inset: 0; background: var(--fundo); z-index: 80; overflow-y: auto; padding: 18px 16px 40px; border-top: 6px solid var(--cor); }
@@ -576,6 +630,12 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
   .passo-acoes { width: 100%; }
   .passo-acoes input { flex: 1; width: auto; }
   .marcador { margin-top: 0; }
+  .uso-linha { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 52px 52px 34px; gap: 4px; }
+  .uso-linha select { font-size: 12.5px; padding: 6px 4px; }
+  .estoque-grade { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .produto { padding: 12px; }
+  .produto-saldo { font-size: 23px; }
+  .renomear input { width: 140px; }
   .grande { font-size: 44px; }
   .abas { display: flex; }
   .aba { flex: 1 1 auto; }

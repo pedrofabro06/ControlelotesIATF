@@ -183,6 +183,97 @@ function repetidoras(lotes) {
   return Object.values(m).filter((x) => x.vezes >= 2).sort((a, b) => b.vezes - a.vezes);
 }
 
+/* --------------------------------------------- estoque de medicamentos */
+
+const UNIDADES = { un: "un", ml: "ml", dose: "doses", frasco: "frascos" };
+const ETAPAS_USO = ["d0", "retirada", "iatf"];
+const ESTOQUE_PADRAO = {
+  produtos: [
+    { id: "p-implante", nome: "Implante de progesterona", unidade: "un" },
+    { id: "p-be", nome: "Benzoato de estradiol", unidade: "ml" },
+    { id: "p-pgf", nome: "Prostaglandina (PGF)", unidade: "ml" },
+    { id: "p-ecg", nome: "eCG", unidade: "ml" },
+    { id: "p-ce", nome: "Cipionato de estradiol", unidade: "ml" },
+    { id: "p-semen", nome: "Sêmen", unidade: "dose" },
+  ],
+  /* quanto cada etapa usa por animal; vaca e novilha podem ter doses diferentes */
+  uso: [
+    { id: "u1", produtoId: "p-implante", etapa: "d0", vaca: 1, novilha: 1 },
+    { id: "u2", produtoId: "p-semen", etapa: "iatf", vaca: 1, novilha: 1 },
+  ],
+  movs: [],
+};
+const estoqueDe = (d) => d.estoque || ESTOQUE_PADRAO;
+const fmtQtd = (n) => {
+  const v = Math.round(Number(n || 0) * 100) / 100;
+  return v.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+};
+const usoDaEtapa = (est, etapa, cat) =>
+  est.uso
+    .filter((u) => u.etapa === etapa)
+    .map((u) => ({ produtoId: u.produtoId, qtd: Number(cat === "novilha" ? u.novilha : u.vaca) || 0 }))
+    .filter((u) => u.qtd > 0);
+const saldoDe = (est, produtoId) =>
+  est.movs.filter((m) => m.produtoId === produtoId)
+    .reduce((s, m) => s + (m.tipo === "entrada" ? 1 : m.tipo === "saida" ? -1 : 1) * Number(m.qtd || 0), 0);
+
+/* quando uma etapa passa a feita, sai do estoque o que o protocolo usa; quando é desfeita, volta */
+function sincronizarEstoque(antes, depois) {
+  const est = estoqueDe(depois);
+  if (!est.uso.length) return depois;
+  let movs = est.movs;
+  let mudou = false;
+  const mapa = {};
+  antes.lotes.forEach((l) => { mapa[l.id] = l; });
+  depois.lotes.forEach((l) => {
+    const a = mapa[l.id];
+    if (!a && l.separadoEm) return; /* lote que voltou de uma junção desfeita já foi descontado */
+    ETAPAS_USO.forEach((k) => {
+      const feitoAntes = a ? !!a.datas[k].feito : false;
+      const feitoDepois = !!l.datas[k].feito;
+      if (!feitoAntes && feitoDepois) {
+        const animais = cab(l);
+        if (!animais) return;
+        usoDaEtapa(est, k, catDe(l)).forEach((u, i) => {
+          movs = [...movs, {
+            id: `${Date.now()}-${l.id}-${k}-${i}`, produtoId: u.produtoId, data: l.datas[k].feito, tipo: "saida",
+            qtd: u.qtd * animais, animais, loteId: l.id, loteCodigo: l.codigo, etapa: k, auto: true,
+          }];
+          mudou = true;
+        });
+      } else if (feitoAntes && !feitoDepois) {
+        const resto = movs.filter((m) => !(m.auto && m.loteId === l.id && m.etapa === k));
+        if (resto.length !== movs.length) { movs = resto; mudou = true; }
+      }
+    });
+  });
+  return mudou ? { ...depois, estoque: { ...est, movs } } : depois;
+}
+
+/* quanto ainda vai precisar: etapas que faltam nos lotes + projeções */
+function necessidade(d) {
+  const est = estoqueDe(d);
+  const nec = {};
+  const soma = (pid, q, origem) => {
+    nec[pid] = nec[pid] || { lotes: 0, projecoes: 0 };
+    nec[pid][origem] += q;
+  };
+  d.lotes.forEach((l) => {
+    const animais = cab(l);
+    if (!animais) return;
+    ETAPAS_USO.forEach((k) => {
+      if (l.datas[k].feito) return;
+      usoDaEtapa(est, k, catDe(l)).forEach((u) => soma(u.produtoId, u.qtd * animais, "lotes"));
+    });
+  });
+  (d.projecoes || []).forEach((p) => {
+    ETAPAS_USO.forEach((k) =>
+      usoDaEtapa(est, k, p.categoria).forEach((u) => soma(u.produtoId, u.qtd * (Number(p.qtd) || 0), "projecoes"))
+    );
+  });
+  return nec;
+}
+
 const DIAS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 const DIAS_LONGO = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 const diaSemana = (iso) => {
@@ -227,6 +318,8 @@ const ICONES = {
   semNuvem: <><path d="M17.5 19H7a5 5 0 0 1-1.6-9.74M9.5 6.3A6 6 0 0 1 19.5 11a4 4 0 0 1 1.8 6.1" /><path d="m3 3 18 18" /></>,
   seta: <path d="m9 18 6-6-6-6" />,
   alerta: <><path d="M12 3 2 20h20z" /><path d="M12 10v4" /><path d="M12 17h.01" /></>,
+  frasco: <><path d="M9 3h6" /><path d="M10 3v4l-4 6v6a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-6l-4-6V3" /><path d="M7 15h10" /></>,
+  lapis: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>,
 };
 function Icone({ n, t = 20 }) {
   return (
@@ -242,6 +335,7 @@ const NAV = [
   { r: "animais", h: "#/animais", nome: "Animais", ic: "brinco" },
   { r: "manejo", h: "#/manejo", nome: "Manejo", ic: "curral" },
   { r: "indices", h: "#/indices", nome: "Índices", ic: "grafico" },
+  { r: "estoque", h: "#/estoque", nome: "Estoque", ic: "frasco" },
   { r: "resumo", h: "#/resumo", nome: "Resumo", ic: "conversa" },
   { r: "exportar", h: "#/exportar", nome: "Exportar", ic: "baixar" },
   { r: "ajustes", h: "#/ajustes", nome: "Ajustes", ic: "ajustes" },
@@ -402,7 +496,8 @@ export default function App({ eu, sair, expirou }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const salvar = (novo) => {
+  /* grava como está, sem mexer no estoque (usado para restaurar backup) */
+  const salvarDireto = (novo) => {
     if (!leu) {
       setErro("Não vou salvar enquanto não conseguir ler o que já existe, para não apagar seus lotes. Feche e abra de novo.");
       return;
@@ -411,6 +506,32 @@ export default function App({ eu, sair, expirou }) {
     pendente.current = novo;
     local.gravar(PENDENTE, { dados: novo, base: versao.current });
     descarregar();
+  };
+  /* toda gravação normal passa pelo estoque: etapa marcada desconta, etapa desfeita devolve */
+  const salvar = (novo) => salvarDireto(sincronizarEstoque(d, novo));
+
+  /* troca o número de uma vaca no lote e, se pedir, no histórico dela nos outros lotes */
+  const trocarNumero = (loteId, de, para, emTodos) => {
+    const novoN = String(para || "").trim();
+    if (!novoN || novoN === de) return "Escreva o número novo.";
+    const lote = d.lotes.find((l) => l.id === loteId);
+    if (lote.animais.some((a) => a.n === novoN)) return `O número ${novoN} já está no ${lote.codigo}.`;
+    const troca = (l) => ({
+      ...l,
+      animais: l.animais.map((a) => (a.n === de ? { ...a, n: novoN, numeroAntigo: a.numeroAntigo || de } : a)),
+      conf: Object.fromEntries(Object.entries(l.conf || {}).map(([k, c]) => [k, {
+        ...c,
+        presentes: (c.presentes || []).map((x) => (x === de ? novoN : x)),
+        ausentes: (c.ausentes || []).map((x) => (x === de ? novoN : x)),
+      }])),
+    });
+    salvar({
+      ...d,
+      lotes: d.lotes.map((l) =>
+        l.id === loteId || (emTodos && l.animais.some((a) => a.n === de) && !l.animais.some((a) => a.n === novoN)) ? troca(l) : l
+      ),
+    });
+    return null;
   };
 
   const juntar = (destinoId, origemId) => {
@@ -457,6 +578,7 @@ export default function App({ eu, sair, expirou }) {
       animais: voltam,
       cabecas: Math.max(0, Number(j.qtd || 0) - voltam.length),
       juncoes: [],
+      separadoEm: hojeISO(),
     };
     const sobra = {
       ...de,
@@ -502,6 +624,7 @@ export default function App({ eu, sair, expirou }) {
         apagar={() => { salvar({ ...d, lotes: d.lotes.filter((x) => x.id !== lote.id) }); ir("#/"); }}
         juntar={juntar}
         desfazer={desfazer}
+        trocarNumero={trocarNumero}
       />
     ) : (
       <Pagina titulo="Lote não encontrado" voltar={{ h: "#/", nome: "Início" }}>
@@ -510,24 +633,32 @@ export default function App({ eu, sair, expirou }) {
     );
   } else if (r0 === "novo") {
     const herdar = rota[1] === "vazias" ? d.lotes.find((l) => l.id === rota[2]) : null;
+    const projecao = rota[1] === "projecao" ? (d.projecoes || []).find((p) => p.id === rota[2]) : null;
     tela = (
       <NovoLote
         key={rota.join("/")}
         d={d}
         herdar={herdar}
-        criar={(l) => { salvar({ ...d, lotes: [...d.lotes, l] }); ir("#/lote/" + l.id); }}
+        projecao={projecao}
+        criar={(l) => {
+          /* a projeção que virou lote sai da lista */
+          const projecoes = projecao ? (d.projecoes || []).filter((p) => p.id !== projecao.id) : d.projecoes;
+          salvar({ ...d, projecoes, lotes: [...d.lotes, l] });
+          ir("#/lote/" + l.id);
+        }}
       />
     );
-  } else if (r0 === "animais") tela = <Animais d={d} faz={faz} mudarLote={mudarLote} />;
+  } else if (r0 === "animais") tela = <Animais d={d} faz={faz} mudarLote={mudarLote} trocarNumero={trocarNumero} />;
+  else if (r0 === "estoque") tela = <Estoque d={d} salvar={salvar} />;
   else if (r0 === "manejo") tela = <Manejo d={d} faz={faz} mudarLote={mudarLote} />;
   else if (r0 === "resumo") tela = <Resumo d={d} faz={faz} />;
   else if (r0 === "indices") tela = <Indices d={d} faz={faz} />;
-  else if (r0 === "exportar") tela = <Exportar d={d} faz={faz} salvar={salvar} />;
+  else if (r0 === "exportar") tela = <Exportar d={d} faz={faz} salvar={salvarDireto} />;
   else if (r0 === "ajustes") tela = <Ajustes d={d} salvar={salvar} eu={eu} sair={sair} />;
   else if (r0 === "mais") tela = <Mais sair={sair} eu={eu} />;
-  else tela = <Inicio d={d} faz={faz} agenda={agenda} aba={aba} setAba={setAba} />;
+  else tela = <Inicio d={d} faz={faz} agenda={agenda} aba={aba} setAba={setAba} salvar={salvar} />;
 
-  const ativo = (r) => (r === "mais" ? ["mais", "resumo", "exportar", "ajustes"].includes(r0) : r === r0 || (r === "" && ["lote", "novo"].includes(r0)));
+  const ativo = (r) => (r === "mais" ? ["mais", "estoque", "resumo", "exportar", "ajustes"].includes(r0) : r === r0 || (r === "" && ["lote", "novo"].includes(r0)));
 
   return (
     <div className="app">
@@ -582,7 +713,7 @@ export default function App({ eu, sair, expirou }) {
 
 /* ----------------------------------------------------------------- início */
 
-function Inicio({ d, faz, agenda, aba, setAba }) {
+function Inicio({ d, faz, agenda, aba, setAba, salvar }) {
   const [tudo, setTudo] = useState(false);
   const vizinhos = (l) =>
     d.lotes
@@ -734,6 +865,8 @@ function Inicio({ d, faz, agenda, aba, setAba }) {
         ))}
       </section>
 
+      <Projecoes d={d} faz={faz} salvar={salvar} />
+
       <div className="secao-topo">
         <h2>Lotes</h2>
         <Abas itens={[{ id: "todas", nome: "Todas" }, ...d.fazendas]} valor={aba} mudar={setAba} />
@@ -765,7 +898,22 @@ function Inicio({ d, faz, agenda, aba, setAba }) {
 
 /* --------------------------------------------------------------- detalhe  */
 
-function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
+function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero }) {
+  const [editNome, setEditNome] = useState(false);
+  const est = estoqueDe(d);
+  const nomeProd = (pid) => { const p = est.produtos.find((x) => x.id === pid); return p ? p : { nome: "produto apagado", unidade: "un" }; };
+  /* o que saiu do estoque em cada etapa deste lote, ou o que vai sair */
+  const estoqueDaEtapa = (k) => {
+    if (!ETAPAS_USO.includes(k)) return null;
+    if (lote.datas[k].feito) {
+      const ms = est.movs.filter((m) => m.auto && m.loteId === lote.id && m.etapa === k);
+      if (!ms.length) return null;
+      return "Saiu do estoque: " + ms.map((m) => `${fmtQtd(m.qtd)} ${UNIDADES[nomeProd(m.produtoId).unidade]} de ${nomeProd(m.produtoId).nome.toLowerCase()}`).join(", ");
+    }
+    const uso = usoDaEtapa(est, k, catDe(lote));
+    if (!uso.length || !cab(lote)) return null;
+    return "Ao marcar, desconta: " + uso.map((u) => `${fmtQtd(u.qtd * cab(lote))} ${UNIDADES[nomeProd(u.produtoId).unidade]} de ${nomeProd(u.produtoId).nome.toLowerCase()}`).join(", ");
+  };
   const p = previsoes(lote, d.cfg);
   const [pasto, setPasto] = useState("");
   const [dataMov, setDataMov] = useState(hojeISO());
@@ -849,7 +997,24 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
       <div className="pagina-topo">
         <div>
           <div className="titulo-linha">
-            <h1>{lote.codigo}</h1>
+            {editNome ? (
+              <form className="renomear" onSubmit={(e) => {
+                e.preventDefault();
+                if (nome.trim() && nome.trim() !== lote.codigo) mudar((l) => ({ ...l, codigo: nome.trim() }));
+                setEditNome(false);
+              }}>
+                <input aria-label="Nome do lote" value={nome} onChange={(e) => setNome(e.target.value)} autoFocus />
+                <button type="submit" className="mini">Salvar</button>
+                <button type="button" className="fantasma mini" onClick={() => { setNome(lote.codigo); setEditNome(false); }}>Cancelar</button>
+              </form>
+            ) : (
+              <>
+                <h1>{lote.codigo}</h1>
+                <button type="button" className="fantasma mini" onClick={() => setEditNome(true)} aria-label="Mudar o nome do lote">
+                  <Icone n="lapis" t={15} />Mudar nome
+                </button>
+              </>
+            )}
             <span className={"etiqueta " + catDe(lote)}>{catDe(lote) === "novilha" ? "Novilhas" : "Vacas"}</span>
             {prox
               ? <span className="etiqueta" style={{ "--cor": prox.cor }}>próximo: {prox.nome.toLowerCase()}</span>
@@ -922,6 +1087,11 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
                       <span className="passo-data">
                         {feito ? `feito em ${longo(feito)}` : `previsto ${longo(p[e.k])}`}
                       </span>
+                      {estoqueDaEtapa(e.k) && (
+                        <span className={"passo-estoque" + (feito ? " saiu" : "")}>
+                          <Icone n="frasco" t={13} />{estoqueDaEtapa(e.k)}
+                        </span>
+                      )}
                     </div>
                     <div className="passo-acoes">
                       {feito ? (
@@ -1069,6 +1239,7 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
                     Excluir do lote
                   </button>
                 </div>
+                <TrocaNumero key={sel} d={d} loteId={lote.id} numero={sel} trocar={trocarNumero} depois={(n) => setSel(n)} />
               </div>
             )}
 
@@ -1224,6 +1395,40 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer }) {
   );
 }
 
+/* troca o número (brinco) de uma vaca que já está no sistema */
+function TrocaNumero({ d, loteId, numero, trocar, depois }) {
+  const [novo, setNovo] = useState("");
+  const [todos, setTodos] = useState(true);
+  const [erro, setErro] = useState("");
+  const outros = d.lotes.filter((l) => l.id !== loteId && l.animais.some((a) => a.n === numero));
+
+  const enviar = (e) => {
+    e.preventDefault();
+    const r = trocar(loteId, numero, novo, todos);
+    if (r) setErro(r);
+    else depois && depois(novo.trim());
+  };
+
+  return (
+    <form className="troca-numero" onSubmit={enviar}>
+      <label htmlFor={"troca-" + numero}>Trocar o número {numero} por</label>
+      <div className="linha-form">
+        <div className="campo cresce">
+          <input id={"troca-" + numero} value={novo} onChange={(e) => { setNovo(e.target.value); setErro(""); }} placeholder="número novo" autoCapitalize="characters" />
+        </div>
+        <button type="submit" className="mini" disabled={!novo.trim()}>Trocar número</button>
+      </div>
+      {outros.length > 0 && (
+        <label className="marcador">
+          <input type="checkbox" checked={todos} onChange={(e) => setTodos(e.target.checked)} />
+          Trocar também em {outros.map((l) => l.codigo).join(", ")}
+        </label>
+      )}
+      {erro && <p className="erro-texto">{erro}</p>}
+    </form>
+  );
+}
+
 /* ----------------------------------------------------------- modo curral  */
 
 function Curral({ lote, d, mudar, fechar }) {
@@ -1233,6 +1438,7 @@ function Curral({ lote, d, mudar, fechar }) {
   const [ultimo, setUltimo] = useState(null);
   const [txt, setTxt] = useState("");
   const [touro, setTouro] = useState(lote.touro || "");
+  const [letras, setLetras] = useState(false);
   const campo = useRef(null);
 
   useEffect(() => {
@@ -1359,14 +1565,22 @@ function Curral({ lote, d, mudar, fechar }) {
           <input
             ref={campo}
             autoFocus
-            inputMode="numeric"
+            inputMode={letras ? "text" : "numeric"}
+            autoCapitalize="characters"
+            autoComplete="off"
             aria-label="Número do animal"
             value={txt}
             placeholder="número"
             onChange={(e) => setTxt(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && passar()}
           />
-          <button type="button" className="largo grande" onClick={passar}>Passar animal</button>
+          <div className="botoes">
+            <button type="button" className="grande" style={{ flex: 1 }} onClick={passar}>Passar animal</button>
+            <button type="button" className="fantasma grande" onClick={() => { setLetras(!letras); setTimeout(() => campo.current && campo.current.focus(), 0); }}
+              aria-label={letras ? "Usar teclado de números" : "Usar teclado com letras"}>
+              {letras ? "123" : "ABC"}
+            </button>
+          </div>
         </div>
 
         {ultimo && (
@@ -1423,17 +1637,18 @@ function Curral({ lote, d, mudar, fechar }) {
 
 /* -------------------------------------------------------------- novo lote */
 
-function NovoLote({ d, herdar, criar }) {
-  const [fazendaId, setFazendaId] = useState(herdar ? herdar.fazendaId : d.fazendas[0].id);
-  const [modo, setModo] = useState(herdar ? "depois" : "ja");
+function NovoLote({ d, herdar, projecao, criar }) {
+  const pj = projecao || null;
+  const [fazendaId, setFazendaId] = useState(herdar ? herdar.fazendaId : pj ? pj.fazendaId : d.fazendas[0].id);
+  const [modo, setModo] = useState(herdar || pj ? "depois" : "ja");
   const [cod, setCod] = useState(null);
   const [ecc, setEcc] = useState("");
-  const [porNum, setPorNum] = useState(true);
-  const [categoria, setCategoria] = useState(herdar ? catDe(herdar) : "vaca");
-  const [obs, setObs] = useState(herdar ? `Vazias do ${herdar.codigo}` : "");
-  const [cabecas, setCabecas] = useState("");
-  const [data, setData] = useState(hojeISO());
-  const [pasto, setPasto] = useState("");
+  const [porNum, setPorNum] = useState(!pj);
+  const [categoria, setCategoria] = useState(herdar ? catDe(herdar) : pj ? pj.categoria : "vaca");
+  const [obs, setObs] = useState(herdar ? `Vazias do ${herdar.codigo}` : pj ? pj.descricao : "");
+  const [cabecas, setCabecas] = useState(pj ? String(pj.qtd) : "");
+  const [data, setData] = useState(pj && pj.data >= hojeISO() ? pj.data : hojeISO());
+  const [pasto, setPasto] = useState(pj ? pj.pasto || "" : "");
   const [nums, setNums] = useState(
     herdar ? herdar.animais.filter((a) => a.s === "vazia").map((a) => a.n).join(" ") : ""
   );
@@ -1468,7 +1683,8 @@ function NovoLote({ d, herdar, criar }) {
   return (
     <Pagina
       titulo={codigo}
-      sub={herdar ? `Vazias do ${herdar.codigo}, juntadas para protocolar de novo` : "Lote novo"}
+      sub={herdar ? `Vazias do ${herdar.codigo}, juntadas para protocolar de novo`
+        : pj ? `Da projeção: ${pj.descricao || pj.qtd + " animais"}. Ao criar, ela sai da lista de projeções.` : "Lote novo"}
       voltar={herdar ? { h: "#/lote/" + herdar.id, nome: herdar.codigo } : { h: "#/", nome: "Início" }}
       estreita
     >
@@ -1765,7 +1981,7 @@ function Mais({ sair, eu }) {
 
 /* ---------------------------------------------------------------- animais */
 
-function Animais({ d, faz, mudarLote }) {
+function Animais({ d, faz, mudarLote, trocarNumero }) {
   const [fz, setFz] = useState("todas");
   const [loteId, setLoteId] = useState("todos");
   const [sit, setSit] = useState("todas");
@@ -1783,7 +1999,8 @@ function Animais({ d, faz, mudarLote }) {
         const t = (a.touro || l.touro || "").trim();
         if (sit !== "todas" && (a.s || "") !== sit) return;
         if (touro !== "todos" && t !== touro) return;
-        if (busca.trim() && !a.n.includes(busca.trim())) return;
+        const q = busca.trim().toLowerCase();
+        if (q && !String(a.n).toLowerCase().includes(q) && !String(a.numeroAntigo || "").toLowerCase().includes(q)) return;
         r.push({
           a, l, touro: t,
           entrou: entradaDe(a, l),
@@ -1821,7 +2038,7 @@ function Animais({ d, faz, mudarLote }) {
       <section className="cartao filtros">
         <div className="campo busca">
           <label htmlFor="busca">Procurar número</label>
-          <input id="busca" inputMode="numeric" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="ex.: 505" />
+          <input id="busca" type="search" inputMode="text" autoComplete="off" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="ex.: 505 ou A12" />
         </div>
         <div className="campo">
           <label htmlFor="f-faz">Fazenda</label>
@@ -1902,6 +2119,9 @@ function Animais({ d, faz, mudarLote }) {
                       Excluir do {x.l.codigo}
                     </button>
                   </div>
+                  <TrocaNumero key={id} d={d} loteId={x.l.id} numero={x.a.n} trocar={trocarNumero}
+                    depois={(n) => setSel(x.l.id + ":" + n)} />
+                  {x.a.numeroAntigo && <p className="aviso">Número antigo: {x.a.numeroAntigo}</p>}
                 </div>
               )}
             </div>
@@ -2484,6 +2704,358 @@ function Indices({ d, faz }) {
   );
 }
 
+/* -------------------------------------------- projeção para protocolar  */
+
+function Projecoes({ d, faz, salvar }) {
+  const lista = [...(d.projecoes || [])].sort((a, b) => a.data.localeCompare(b.data));
+  const [form, setForm] = useState(null);
+  const novo = () => ({
+    id: null, fazendaId: d.fazendas[0].id, descricao: "", categoria: "vaca",
+    qtd: "", data: somaDias(hojeISO(), 30), pasto: "",
+  });
+  const campo = (k, v) => setForm({ ...form, [k]: v });
+
+  const gravar = (e) => {
+    e.preventDefault();
+    const q = parseInt(form.qtd, 10) || 0;
+    if (!q) return;
+    const item = { ...form, id: form.id || String(Date.now()), qtd: q, descricao: form.descricao.trim(), pasto: form.pasto.trim() };
+    salvar({ ...d, projecoes: [...(d.projecoes || []).filter((p) => p.id !== item.id), item] });
+    setForm(null);
+  };
+  const apagar = (p) => {
+    if (window.confirm(`Apagar a projeção de ${p.qtd} ${p.categoria === "novilha" ? "novilhas" : "vacas"}?`))
+      salvar({ ...d, projecoes: (d.projecoes || []).filter((x) => x.id !== p.id) });
+  };
+
+  const total = lista.reduce((s, p) => s + p.qtd, 0);
+  const em30 = lista.filter((p) => emDias(p.data) <= 30).reduce((s, p) => s + p.qtd, 0);
+
+  /* remédio que vai faltar contando lotes em andamento e projeções */
+  const est = estoqueDe(d);
+  const nec = necessidade(d);
+  const faltando = est.produtos
+    .map((p) => {
+      const n = nec[p.id];
+      if (!n) return null;
+      const falta = n.lotes + n.projecoes - saldoDe(est, p.id);
+      return falta > 0 ? `${fmtQtd(falta)} ${UNIDADES[p.unidade]} de ${p.nome.toLowerCase()}` : null;
+    })
+    .filter(Boolean);
+
+  return (
+    <section className="cartao projecoes">
+      <div className="cartao-topo">
+        <h2>Projeção para protocolar {lista.length > 0 && <span className="contador">{total} animais</span>}</h2>
+        {!form && <button type="button" className="fantasma mini" onClick={() => setForm(novo())}><Icone n="mais" t={16} />Nova projeção</button>}
+      </div>
+      <p className="aviso" style={{ marginTop: 0 }}>
+        Vacas que ainda não viraram lote, mas que você já sabe que vai protocolar. Ex.: 80 paridas apartadas, com bezerro novo, para mexer daqui a um mês.
+      </p>
+
+      {form && (
+        <form className="form-projecao" onSubmit={gravar}>
+          <div className="dupla">
+            <div className="campo">
+              <label htmlFor="pj-qtd">Quantos animais</label>
+              <input id="pj-qtd" inputMode="numeric" value={form.qtd} onChange={(e) => campo("qtd", e.target.value)} placeholder="ex.: 80" required autoFocus />
+            </div>
+            <div className="campo">
+              <label htmlFor="pj-data">Quando pretende protocolar</label>
+              <input id="pj-data" type="date" value={form.data} onChange={(e) => campo("data", e.target.value)} required />
+            </div>
+          </div>
+          <div className="campo">
+            <label htmlFor="pj-desc">O que são</label>
+            <input id="pj-desc" value={form.descricao} onChange={(e) => campo("descricao", e.target.value)} placeholder="ex.: vacas paridas apartadas, bezerro novo" />
+          </div>
+          <div className="dupla">
+            <div className="campo">
+              <label htmlFor="pj-faz">Fazenda</label>
+              <select id="pj-faz" value={form.fazendaId} onChange={(e) => campo("fazendaId", e.target.value)}>
+                {d.fazendas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
+              </select>
+            </div>
+            <div className="campo">
+              <label htmlFor="pj-pasto">Onde estão</label>
+              <input id="pj-pasto" value={form.pasto} onChange={(e) => campo("pasto", e.target.value)} placeholder="opcional" />
+            </div>
+          </div>
+          <div className="campo">
+            <label>Categoria</label>
+            <Abas itens={CATEGORIAS.map((c) => ({ id: c.k, nome: c.nome }))} valor={form.categoria} mudar={(v) => campo("categoria", v)} />
+          </div>
+          <div className="botoes">
+            <button type="submit">{form.id ? "Salvar projeção" : "Adicionar projeção"}</button>
+            <button type="button" className="fantasma" onClick={() => setForm(null)}>Cancelar</button>
+          </div>
+        </form>
+      )}
+
+      {lista.length === 0 && !form && <p className="vazio" style={{ marginTop: 10 }}>Nenhuma projeção ainda.</p>}
+      {lista.map((p) => {
+        const dias = emDias(p.data);
+        return (
+          <div className="projecao" key={p.id}>
+            <span className="ag-dia" style={{ "--cor": "var(--e-d0)" }}>
+              <b>{p.data.slice(8, 10)}</b>
+              <small>{MES_C[Number(p.data.slice(5, 7)) - 1]}</small>
+            </span>
+            <div className="projecao-corpo">
+              <span className="projecao-titulo">
+                <b>{p.qtd} {p.categoria === "novilha" ? "novilhas" : "vacas"}</b>{p.descricao ? ` · ${p.descricao}` : ""}
+              </span>
+              <span className="ag-loc">{faz(p.fazendaId).nome}{p.pasto ? ` · ${p.pasto}` : ""} · <span className={dias < 0 ? "alerta-texto" : ""}>{quando(dias)}</span></span>
+              <div className="botoes">
+                <button type="button" className="mini" onClick={() => ir("#/novo/projecao/" + p.id)}>Virar lote</button>
+                <button type="button" className="fantasma mini" onClick={() => setForm({ ...p, qtd: String(p.qtd) })}>Editar</button>
+                <button type="button" className="fantasma mini perigo" onClick={() => apagar(p)}>Apagar</button>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+
+      {lista.length > 0 && (
+        <p className="hist">
+          {em30} {em30 === 1 ? "animal" : "animais"} nos próximos 30 dias, {total} no total.
+        </p>
+      )}
+      {faltando.length > 0 && (
+        <p className="faixa-estoque">
+          <Icone n="alerta" t={16} />
+          <span>Para os lotes em andamento e as projeções, falta: {faltando.join(", ")}. <a className="link" href="#/estoque">Ver estoque</a></span>
+        </p>
+      )}
+    </section>
+  );
+}
+
+/* -------------------------------------------- estoque de medicamentos  */
+
+const NOME_ETAPA = { d0: "Protocolo (D0)", retirada: "Retirada", iatf: "Inseminação" };
+
+function Estoque({ d, salvar }) {
+  const est = estoqueDe(d);
+  const nec = necessidade(d);
+  const gravarEst = (novoEst) => salvar({ ...d, estoque: novoEst });
+  const prod = (pid) => est.produtos.find((p) => p.id === pid) || { nome: "produto apagado", unidade: "un" };
+
+  /* lançamento */
+  const [tipo, setTipo] = useState("entrada");
+  const [lanc, setLanc] = useState({ produtoId: est.produtos[0] ? est.produtos[0].id : "", qtd: "", data: hojeISO(), obs: "" });
+  const [msg, setMsg] = useState("");
+  const lancar = (e) => {
+    e.preventDefault();
+    const q = Number(String(lanc.qtd).replace(",", "."));
+    if (!lanc.produtoId || isNaN(q) || (tipo !== "ajuste" && q <= 0)) return;
+    let mov;
+    if (tipo === "ajuste") {
+      const dif = q - saldoDe(est, lanc.produtoId);
+      if (!dif) { setMsg("O saldo já está certo."); return; }
+      mov = { tipo: "ajuste", qtd: dif, obs: lanc.obs.trim() || `Contagem: ${fmtQtd(q)}` };
+    } else {
+      mov = { tipo, qtd: q, obs: lanc.obs.trim() };
+    }
+    gravarEst({ ...est, movs: [...est.movs, { id: String(Date.now()), produtoId: lanc.produtoId, data: lanc.data, ...mov }] });
+    setLanc({ ...lanc, qtd: "", obs: "" });
+    setMsg(tipo === "entrada" ? "Entrada lançada." : tipo === "saida" ? "Saída lançada." : "Saldo corrigido.");
+  };
+
+  /* quanto o protocolo usa por animal */
+  const [uso, setUso] = useState(est.uso);
+  const [usoMsg, setUsoMsg] = useState("");
+  const mudarUso = (i, k, v) => { setUso(uso.map((u, j) => (j === i ? { ...u, [k]: v } : u))); setUsoMsg(""); };
+  const salvarUso = () => {
+    const limpo = uso
+      .filter((u) => u.produtoId)
+      .map((u) => ({ ...u, vaca: Number(String(u.vaca).replace(",", ".")) || 0, novilha: Number(String(u.novilha).replace(",", ".")) || 0 }));
+    gravarEst({ ...est, uso: limpo });
+    setUso(limpo);
+    setUsoMsg("Protocolo salvo. Vale para as próximas etapas marcadas.");
+  };
+
+  /* produtos */
+  const [novoProd, setNovoProd] = useState({ nome: "", unidade: "ml" });
+  const addProduto = (e) => {
+    e.preventDefault();
+    if (!novoProd.nome.trim()) return;
+    const p = { id: "p-" + Date.now(), nome: novoProd.nome.trim(), unidade: novoProd.unidade };
+    gravarEst({ ...est, produtos: [...est.produtos, p] });
+    setNovoProd({ nome: "", unidade: "ml" });
+  };
+  const apagarProduto = (p) => {
+    if (!window.confirm(`Tirar ${p.nome} da lista? O histórico dele continua guardado.`)) return;
+    gravarEst({ ...est, produtos: est.produtos.filter((x) => x.id !== p.id), uso: est.uso.filter((u) => u.produtoId !== p.id) });
+    setUso(uso.filter((u) => u.produtoId !== p.id));
+  };
+
+  const [verTudo, setVerTudo] = useState(false);
+  const historico = [...est.movs].sort((a, b) => b.data.localeCompare(a.data) || String(b.id).localeCompare(String(a.id)));
+  const apagarMov = (m) => {
+    const aviso = m.auto ? " A etapa do lote continua marcada como feita; só o desconto do estoque é desfeito." : "";
+    if (window.confirm(`Apagar este lançamento?${aviso}`)) gravarEst({ ...est, movs: est.movs.filter((x) => x.id !== m.id) });
+  };
+
+  /* quanto um animal usa no protocolo inteiro */
+  const porAnimal = (pid, cat) => est.uso.filter((u) => u.produtoId === pid).reduce((s, u) => s + (Number(cat === "novilha" ? u.novilha : u.vaca) || 0), 0);
+
+  return (
+    <Pagina titulo="Estoque" sub="Medicamentos e sêmen da inseminação. Cada etapa marcada no lote desconta sozinha.">
+      <div className="estoque-grade">
+        {est.produtos.length === 0 && <p className="vazio">Nenhum produto cadastrado. Adicione abaixo.</p>}
+        {est.produtos.map((p) => {
+          const saldo = saldoDe(est, p.id);
+          const n = nec[p.id] || { lotes: 0, projecoes: 0 };
+          const precisa = n.lotes + n.projecoes;
+          const sobra = saldo - precisa;
+          const pa = porAnimal(p.id, "vaca");
+          return (
+            <div className={"produto" + (saldo < 0 || sobra < 0 ? " falta" : "")} key={p.id}>
+              <span className="produto-nome">{p.nome}</span>
+              <span className="produto-saldo">{fmtQtd(saldo)} <small>{UNIDADES[p.unidade]}</small></span>
+              {pa > 0 && saldo > 0 && <span className="produto-info">dá para {Math.floor(saldo / pa)} vacas</span>}
+              {precisa > 0 && (
+                <span className="produto-info">
+                  vai usar {fmtQtd(precisa)}
+                  {n.lotes > 0 && n.projecoes > 0 ? ` (${fmtQtd(n.lotes)} nos lotes, ${fmtQtd(n.projecoes)} nas projeções)` : n.projecoes > 0 ? " nas projeções" : " nos lotes"}
+                </span>
+              )}
+              {precisa > 0 && (
+                <span className={"produto-status " + (sobra < 0 ? "ruim" : "bom")}>
+                  {sobra < 0 ? `falta ${fmtQtd(-sobra)}` : `sobra ${fmtQtd(sobra)}`}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="colunas">
+        <div className="coluna">
+          <section className="cartao">
+            <h2>Lançar no estoque</h2>
+            <Abas itens={[{ id: "entrada", nome: "Entrada (compra)" }, { id: "saida", nome: "Saída" }, { id: "ajuste", nome: "Corrigir saldo" }]}
+              valor={tipo} mudar={(v) => { setTipo(v); setMsg(""); }} />
+            <form onSubmit={lancar} style={{ marginTop: 14 }}>
+              <div className="campo">
+                <label htmlFor="es-prod">Produto</label>
+                <select id="es-prod" value={lanc.produtoId} onChange={(e) => setLanc({ ...lanc, produtoId: e.target.value })}>
+                  {est.produtos.map((p) => <option key={p.id} value={p.id}>{p.nome} ({fmtQtd(saldoDe(est, p.id))} {UNIDADES[p.unidade]})</option>)}
+                </select>
+              </div>
+              <div className="dupla">
+                <div className="campo">
+                  <label htmlFor="es-qtd">{tipo === "ajuste" ? "Quanto tem de verdade" : "Quantidade"}{lanc.produtoId ? ` (${UNIDADES[prod(lanc.produtoId).unidade]})` : ""}</label>
+                  <input id="es-qtd" inputMode="decimal" value={lanc.qtd} onChange={(e) => { setLanc({ ...lanc, qtd: e.target.value }); setMsg(""); }} required />
+                </div>
+                <div className="campo">
+                  <label htmlFor="es-data">Dia</label>
+                  <input id="es-data" type="date" value={lanc.data} onChange={(e) => setLanc({ ...lanc, data: e.target.value })} />
+                </div>
+              </div>
+              <div className="campo">
+                <label htmlFor="es-obs">Observação</label>
+                <input id="es-obs" value={lanc.obs} onChange={(e) => setLanc({ ...lanc, obs: e.target.value })}
+                  placeholder={tipo === "entrada" ? "ex.: nota 1234, casa agropecuária" : tipo === "saida" ? "ex.: perdeu, quebrou, usou em outro lugar" : "opcional"} />
+              </div>
+              <div className="botoes">
+                <button type="submit">{tipo === "entrada" ? "Lançar entrada" : tipo === "saida" ? "Lançar saída" : "Corrigir saldo"}</button>
+                {msg && <span className="ok-texto">{msg}</span>}
+              </div>
+            </form>
+          </section>
+
+          <section className="cartao">
+            <button type="button" className="dobra" onClick={() => setVerTudo(!verTudo)} aria-expanded={verTudo}>
+              <span>Histórico <span className="contador">{historico.length}</span></span>
+              <span className="seta">{verTudo ? "mostrar menos" : "ver tudo"}</span>
+            </button>
+            {historico.length === 0 && <p className="vazio" style={{ marginTop: 10 }}>Nada lançado ainda.</p>}
+            {(verTudo ? historico : historico.slice(0, 8)).map((m) => (
+              <div className={"mov mov-" + m.tipo} key={m.id}>
+                <span className="mov-qtd">
+                  {m.tipo === "entrada" || (m.tipo === "ajuste" && m.qtd > 0) ? "+" : "−"}{fmtQtd(Math.abs(m.qtd))}
+                  <small> {UNIDADES[prod(m.produtoId).unidade]}</small>
+                </span>
+                <span className="mov-corpo">
+                  <b>{prod(m.produtoId).nome}</b>
+                  <span className="ag-loc">
+                    {curto(m.data)} · {m.tipo === "entrada" ? "entrada" : m.tipo === "ajuste" ? "correção de saldo" : m.auto ? `${NOME_ETAPA[m.etapa] || m.etapa} do ${m.loteCodigo}, ${m.animais} animais` : "saída"}
+                    {m.obs ? ` · ${m.obs}` : ""}
+                  </span>
+                </span>
+                <button type="button" className="fantasma mini perigo" onClick={() => apagarMov(m)}>Apagar</button>
+              </div>
+            ))}
+          </section>
+        </div>
+
+        <div className="coluna">
+          <section className="cartao">
+            <h2>Quanto o protocolo usa por animal</h2>
+            <p className="aviso" style={{ marginTop: 0, marginBottom: 10 }}>
+              Ao marcar a etapa como feita no lote, desconta essa quantidade vezes o número de animais do lote. Desfazer a etapa devolve.
+            </p>
+            <div className="uso-tabela">
+              <div className="uso-linha uso-cab">
+                <span>Produto</span><span>Etapa</span><span>Vaca</span><span>Novilha</span><span />
+              </div>
+              {uso.map((u, i) => (
+                <div className="uso-linha" key={u.id}>
+                  <select aria-label="Produto" value={u.produtoId} onChange={(e) => mudarUso(i, "produtoId", e.target.value)}>
+                    {est.produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+                  </select>
+                  <select aria-label="Etapa" value={u.etapa} onChange={(e) => mudarUso(i, "etapa", e.target.value)}>
+                    {ETAPAS_USO.map((k) => <option key={k} value={k}>{ETAPAS.find((e) => e.k === k).nome}</option>)}
+                  </select>
+                  <input aria-label="Quanto usa por vaca" inputMode="decimal" value={u.vaca} onChange={(e) => mudarUso(i, "vaca", e.target.value)} />
+                  <input aria-label="Quanto usa por novilha" inputMode="decimal" value={u.novilha} onChange={(e) => mudarUso(i, "novilha", e.target.value)} />
+                  <button type="button" className="fantasma mini perigo" aria-label="Tirar esta linha" onClick={() => { setUso(uso.filter((_, j) => j !== i)); setUsoMsg(""); }}>×</button>
+                </div>
+              ))}
+            </div>
+            <div className="botoes" style={{ marginTop: 12 }}>
+              <button type="button" className="fantasma mini" disabled={!est.produtos.length}
+                onClick={() => setUso([...uso, { id: "u" + Date.now(), produtoId: est.produtos[0].id, etapa: "d0", vaca: "", novilha: "" }])}>
+                <Icone n="mais" t={15} />Adicionar produto ao protocolo
+              </button>
+            </div>
+            <div className="botoes" style={{ marginTop: 12 }}>
+              <button type="button" onClick={salvarUso}>Salvar protocolo</button>
+              {usoMsg && <span className="ok-texto">{usoMsg}</span>}
+            </div>
+          </section>
+
+          <section className="cartao">
+            <h2>Produtos</h2>
+            {est.produtos.map((p) => (
+              <div className="linha-lista" key={p.id}>
+                <span className="linha-nome">{p.nome}</span>
+                <span className="linha-info">em {UNIDADES[p.unidade]}</span>
+                <button type="button" className="fantasma mini perigo" onClick={() => apagarProduto(p)}>Tirar</button>
+              </div>
+            ))}
+            <form onSubmit={addProduto} className="linha-form" style={{ marginTop: 12 }}>
+              <div className="campo cresce">
+                <label htmlFor="np-nome">Produto novo</label>
+                <input id="np-nome" value={novoProd.nome} onChange={(e) => setNovoProd({ ...novoProd, nome: e.target.value })} placeholder="ex.: GnRH, sêmen Nelore X" />
+              </div>
+              <div className="campo">
+                <label htmlFor="np-un">Medido em</label>
+                <select id="np-un" value={novoProd.unidade} onChange={(e) => setNovoProd({ ...novoProd, unidade: e.target.value })}>
+                  {Object.entries(UNIDADES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+              <button type="submit" disabled={!novoProd.nome.trim()}>Adicionar</button>
+            </form>
+          </section>
+        </div>
+      </div>
+    </Pagina>
+  );
+}
+
 /* -------------------------------------------------------------- exportar  */
 
 function Exportar({ d, faz, salvar }) {
@@ -2547,6 +3119,24 @@ function Exportar({ d, faz, salvar }) {
       );
       return l.join("\n");
     }
+    if (tipo === "estoque") {
+      const est = estoqueDe(d);
+      const pr = (pid) => est.produtos.find((p) => p.id === pid) || { nome: "produto apagado", unidade: "un" };
+      const l = ["Data;Produto;Unidade;Tipo;Quantidade;Lote;Etapa;Animais;Observacao"];
+      [...est.movs].sort((a, b) => a.data.localeCompare(b.data)).forEach((m) => {
+        const sinal = m.tipo === "saida" ? -1 : 1;
+        l.push([
+          longo(m.data), pr(m.produtoId).nome, UNIDADES[pr(m.produtoId).unidade],
+          m.tipo === "ajuste" ? "correcao" : m.tipo, String(sinal * m.qtd).replace(".", ","),
+          m.loteCodigo || "", m.etapa ? NOME_ETAPA[m.etapa] || m.etapa : "", m.animais || "",
+          (m.obs || "").replace(/[;\n]/g, " "),
+        ].join(";"));
+      });
+      l.push("");
+      l.push("Saldo atual");
+      est.produtos.forEach((p) => l.push([p.nome, UNIDADES[p.unidade], String(saldoDe(est, p.id)).replace(".", ",")].join(";")));
+      return l.join("\n");
+    }
     const l = ["Fazenda;Lote;Local;Animal;Entrou;VeioDoLote;Inseminada;Touro;Situacao;PartoPrevisto"];
     d.lotes.forEach((x) =>
       x.animais.forEach((a) =>
@@ -2581,6 +3171,7 @@ function Exportar({ d, faz, salvar }) {
           { id: "lotes", nome: "Um lote por linha" },
           { id: "animais", nome: "Um animal por linha" },
           { id: "manejos", nome: "Manejos" },
+          { id: "estoque", nome: "Estoque" },
           { id: "backup", nome: "Backup" },
         ]}
         valor={tipo} mudar={setTipo} />
