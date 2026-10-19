@@ -137,6 +137,14 @@ app.get("/api/eu", (req, res) => {
   res.json({ nome: req.usuario.nome, usuario: req.usuario.usuario, admin: !!req.usuario.admin });
 });
 
+/* na Railway, o banco só sobrevive a um deploy se estiver dentro do volume */
+app.get("/api/status", (req, res) => {
+  const naRailway = !!(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT);
+  const volume = process.env.RAILWAY_VOLUME_MOUNT_PATH || "";
+  const dentroDoVolume = !!volume && path.resolve(dataDir).startsWith(path.resolve(volume));
+  res.json({ risco: naRailway && !dentroDoVolume, volume: volume || null, dataDir: req.usuario.admin ? dataDir : undefined });
+});
+
 app.get("/api/dados", (req, res) => {
   const r = db.prepare("SELECT json, versao, salvo_em, salvo_por FROM dados WHERE id = 1").get();
   if (!r) return res.json({ dados: null, versao: 0 });

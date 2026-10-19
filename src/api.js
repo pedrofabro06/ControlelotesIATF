@@ -13,6 +13,7 @@ async function chamar(metodo, url, corpo) {
 
 export const api = {
   eu: () => chamar("GET", "/api/eu"),
+  status: () => chamar("GET", "/api/status"),
   entrar: (usuario, senha) => chamar("POST", "/api/login", { usuario, senha }),
   sair: () => chamar("POST", "/api/logout"),
   ler: () => chamar("GET", "/api/dados"),

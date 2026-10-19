@@ -458,6 +458,50 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 .uso-cab { font-size: 11.5px; font-weight: 700; color: var(--tinta-3); text-transform: uppercase; letter-spacing: .04em; }
 .uso-linha .mini { min-width: 34px; padding: 4px; }
 
+/* ============================================================ tabelas, listas */
+
+.tabela-rolar { overflow-x: auto; margin: 0 -4px; padding: 0 4px; -webkit-overflow-scrolling: touch; }
+.tabela { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tabela th { text-align: left; font-size: 11.5px; font-weight: 700; color: var(--tinta-3); text-transform: uppercase; letter-spacing: .04em; padding: 8px 10px; border-bottom: 1px solid var(--linha-forte); white-space: nowrap; }
+.tabela td { padding: 9px 10px; border-bottom: 1px solid var(--linha); white-space: nowrap; }
+.tabela tr:last-child td { border-bottom: none; }
+.tabela tbody tr:hover td { background: var(--papel-2); }
+.tabela tr.imp-erro td { color: var(--ruim); background: var(--ruim-fundo); }
+.tabela tr.imp-aviso td:last-child { color: var(--atencao); font-weight: 700; }
+.lista-dobra { margin-top: 10px; }
+.lista-dobra summary { cursor: pointer; font-weight: 700; font-size: 14px; color: var(--fabro); padding: 6px 0; }
+.escolha-lotes { display: flex; flex-direction: column; margin-bottom: 8px; }
+.escolha-lotes .marcador { margin: 0; padding: 10px 0; border-top: 1px solid var(--linha); font-weight: 500; align-items: flex-start; }
+.escolha-lotes .marcador:first-child { border-top: none; }
+.escolha-lotes .marcador input { margin-top: 1px; flex: none; }
+.bom-texto { color: var(--bom); }
+.ruim-texto { color: var(--ruim); }
+.grupo-acao { margin-left: auto; text-transform: none; letter-spacing: 0; font-size: 13.5px; }
+.faixa-ok { margin: 14px 0; padding: 12px 14px; border-radius: 10px; background: var(--bom-fundo); color: var(--bom); font-weight: 700; }
+.troca-planilha { margin-bottom: 16px; }
+.obs-animal { margin: 12px 0 0; }
+.obs-animal textarea { min-height: 0; }
+.obs-animal .ok-texto { margin-top: 4px; font-size: 12.5px; }
+
+/* ============================================================ prenhas, situação */
+
+.prenhas-lote { padding: 0; }
+.prenhas-lote .lote-link { display: block; padding: 16px 18px 12px 22px; }
+.prenhas-lote .marcar-lote { margin: 0; padding: 10px 18px 12px 22px; border-top: 1px solid var(--linha); font-size: 13.5px; }
+.prenhas-lote.marcado { border-color: var(--bom); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bom) 35%, transparent); }
+.juntar-barra { border-color: var(--bom); }
+.estados { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin: 14px 0 8px; }
+.estado-card { background: var(--papel); border: 1px solid var(--linha); border-radius: var(--raio); box-shadow: var(--sombra); padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; border-top: 4px solid var(--cor); }
+.estado-card .numero-rot { font-size: 11px; line-height: 1.3; min-height: 2.6em; }
+.estado-card .numero-val { font-size: 26px; }
+.mes-detalhe { border-top: 1px solid var(--linha); }
+.mes-detalhe:first-of-type { border-top: none; }
+.mes-cabeca { width: 100%; display: flex; align-items: baseline; gap: 10px; background: none; border: none; color: var(--tinta); padding: 10px 0; min-height: 0; font-weight: 400; text-align: left; white-space: normal; }
+.mes-cabeca:hover:not(:disabled) { filter: none; }
+.mes-cabeca .mes-nome { flex: none; }
+.mes-lotes { flex: 1; font-size: 12.5px; color: var(--tinta-3); }
+.mes-detalhe .tabela-rolar { margin-bottom: 10px; }
+
 /* ============================================================ curral */
 
 .curral { position: fixed; inset: 0; background: var(--fundo); z-index: 80; overflow-y: auto; padding: 18px 16px 40px; border-top: 6px solid var(--cor); }
@@ -483,6 +527,29 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 .ultimo.ok { background: #2E7D4F; }
 .ultimo.estranha { background: #B8372F; }
 .ultimo.repetida { background: #A86A06; }
+.ultimo-n { background: none; border: none; color: inherit; padding: 0; min-height: 0; font-size: 34px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.ultimo-n:hover:not(:disabled) { filter: none; }
+.incluir-em { margin-top: 10px; min-height: 40px; background: #fff; color: #16231A; }
+.faixa-retomada { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-radius: 10px; background: var(--atencao-fundo); font-size: 13.5px; font-weight: 600; margin-bottom: 12px; }
+.faixa-retomada span { flex: 1; min-width: 180px; }
+.placar-dg { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; background: var(--destaque); color: #fff; border-radius: 12px; padding: 10px 14px; margin: -4px 0 14px; }
+.placar-dg-taxa { display: flex; flex-direction: column; }
+.placar-dg-taxa .numero-rot { color: var(--destaque-suave); }
+.placar-dg-taxa b { font-size: 30px; font-weight: 800; color: var(--destaque-valor); line-height: 1.1; }
+.placar-dg-conta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 14px; font-weight: 700; }
+.placar-dg-conta .bom-texto { color: #8EE0A8; }
+.placar-dg-conta .ruim-texto { color: #FFB1A8; }
+.desfazer-ultima { width: 100%; justify-content: flex-start; white-space: normal; text-align: left; }
+.ficha-curral { margin-top: 12px; background: var(--papel); }
+.passaram { margin-top: 8px; }
+.passou-linha { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--linha); }
+.passou-linha:first-child { border-top: none; }
+.passou-linha .animal { flex: none; }
+.passou-info { flex: 1; min-width: 0; font-size: 13.5px; color: var(--tinta-2); }
+.passou-obs { color: var(--atencao); font-weight: 600; }
+.passou-linha.de-fora .passou-info { color: var(--ruim); }
+.pv { display: flex; gap: 4px; }
+.pv .mini { min-width: 34px; padding: 4px 8px; }
 .botoes-grandes { display: flex; gap: 8px; margin-top: 12px; }
 .botoes-grandes button { flex: 1; min-height: 54px; font-size: 16px; }
 
@@ -581,6 +648,10 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 
 /* ============================================================ celular */
 
+@media (max-width: 1100px) {
+  .estados { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 @media (max-width: 900px) {
   .numeros { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .colunas { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -637,6 +708,12 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
   .produto { padding: 12px; }
   .produto-saldo { font-size: 23px; }
   .renomear input { width: 140px; }
+  .estados { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .estado-card .numero-val { font-size: 22px; }
+  .tabela { font-size: 13px; }
+  .tabela th, .tabela td { padding: 7px 8px; }
+  .mes-lotes { display: none; }
+  .barra-dentro .nav-topo { display: none; }
   .grande { font-size: 44px; }
   .abas { display: flex; }
   .aba { flex: 1 1 auto; }
