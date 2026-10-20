@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import App from "./App.jsx";
+import App, { RelatorioToqueVisao } from "./App.jsx";
 import { api } from "./api.js";
 import "./estilo.css";
 
@@ -71,8 +71,31 @@ function Raiz() {
   return <App eu={eu === "offline" ? { nome: "", admin: false, offline: true } : eu} sair={sair} expirou={() => setEu(null)} />;
 }
 
+/* relatório aberto pelo link: não pede senha e não mostra mais nada do sistema */
+function Publico({ id }) {
+  const [estado, setEstado] = useState({ carregando: true });
+  useEffect(() => {
+    document.title = "Relatório de toque · Fabro";
+    api.publico(id)
+      .then((r) => setEstado(r.ok ? { r: r.j.relatorio } : { erro: (r.j && r.j.erro) || "Não achei esse relatório." }))
+      .catch(() => setEstado({ erro: "Sem conexão. Confira a internet e abra o link de novo." }));
+  }, [id]);
+  if (estado.carregando) return <div className="carregando">Abrindo o relatório…</div>;
+  if (estado.erro) return <div className="carregando">{estado.erro}</div>;
+  return (
+    <div className="publico">
+      <RelatorioToqueVisao r={estado.r} />
+      <div className="publico-acoes nao-imprimir">
+        <button type="button" className="fantasma" onClick={() => window.print()}>Imprimir ou salvar PDF</button>
+      </div>
+    </div>
+  );
+}
+
+const linkPublico = (window.location.hash || "").match(/^#\/ver\/([\w-]+)/);
+
 createRoot(document.getElementById("raiz")).render(
   <StrictMode>
-    <Raiz />
+    {linkPublico ? <Publico id={linkPublico[1]} /> : <Raiz />}
   </StrictMode>
 );

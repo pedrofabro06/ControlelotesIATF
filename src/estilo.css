@@ -502,6 +502,92 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 .mes-lotes { flex: 1; font-size: 12.5px; color: var(--tinta-3); }
 .mes-detalhe .tabela-rolar { margin-bottom: 10px; }
 
+/* ============================================================ relatório do toque */
+
+.aviso-relatorio { display: flex; align-items: center; gap: 14px; padding: 14px 18px; margin-bottom: 18px; border-radius: var(--raio); color: #fff; background: linear-gradient(120deg, #0A5C30, #00843D); box-shadow: var(--sombra); }
+.aviso-relatorio:hover { filter: brightness(1.06); }
+.aviso-relatorio-n { font-family: 'Montserrat', var(--fonte); font-size: 30px; font-weight: 900; color: var(--sol); flex: none; }
+.aviso-relatorio-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.aviso-relatorio-txt b { font-size: 15.5px; }
+.aviso-relatorio-txt span { font-size: 13px; color: #CFE8C8; }
+
+.rel-pagina .rel-acoes { max-width: 920px; margin: 0 auto 16px; background: var(--papel); border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px 18px 16px; box-shadow: var(--sombra); }
+.rel-acoes .voltar { margin-bottom: 6px; }
+.rel-acoes .linha-form { margin-bottom: 12px; }
+.rel-link { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--fabro-fundo); display: flex; flex-direction: column; gap: 8px; }
+.rel-link input { font-size: 14px; font-weight: 600; }
+
+.rel { max-width: 920px; margin: 0 auto; background: var(--papel); border: 1px solid var(--linha); border-radius: 20px; overflow: hidden; box-shadow: 0 2px 4px rgba(0, 40, 15, .05), 0 12px 32px rgba(0, 40, 15, .08); }
+.rel-topo { display: flex; align-items: center; gap: 18px; padding: 26px 30px 26px; color: #fff; background: radial-gradient(circle at 95% -30%, rgba(249, 224, 0, .35), transparent 50%), linear-gradient(135deg, #0A5C30 0%, #00843D 100%); position: relative; }
+.rel-topo::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: var(--arco); }
+.rel-logo { width: 68px; height: 68px; object-fit: contain; background: #fff; border-radius: 18px; padding: 6px; flex: none; }
+.rel-marca { font-family: 'Montserrat', var(--fonte); font-size: 11.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #CFE8C8; }
+.rel-titulo h1 { font-family: 'Montserrat', var(--fonte); font-size: 32px; font-weight: 900; color: #fff; margin: 4px 0 4px; letter-spacing: -.01em; }
+.rel-sub { font-size: 14.5px; color: #E3F2DE; }
+
+.rel-destaque { display: grid; grid-template-columns: auto 1fr; gap: 10px 32px; align-items: center; padding: 26px 30px 24px; }
+.rel-taxa { display: flex; flex-direction: column; }
+.rel-taxa-n { font-family: 'Montserrat', var(--fonte); font-size: 68px; font-weight: 900; line-height: 1; color: var(--fabro); letter-spacing: -.03em; }
+.rel-rot { font-size: 11.5px; font-weight: 800; color: var(--tinta-3); text-transform: uppercase; letter-spacing: .06em; }
+.rel-rot-sub { font-size: 13.5px; color: var(--tinta-2); margin-top: 4px; }
+.rel-numeros { display: flex; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.rel-numeros > div { min-width: 104px; padding: 12px 16px; border-radius: 14px; background: var(--papel-2); border: 1px solid var(--linha); display: flex; flex-direction: column; gap: 2px; }
+.rel-numeros > div.p { background: var(--bom-fundo); border-color: transparent; }
+.rel-numeros > div.v { background: var(--ruim-fundo); border-color: transparent; }
+.rel-n { font-size: 32px; font-weight: 800; letter-spacing: -.03em; line-height: 1.05; }
+.rel-numeros .p .rel-n { color: var(--bom); }
+.rel-numeros .v .rel-n { color: var(--ruim); }
+.rel-destaque .rel-barra, .rel-destaque .rel-legenda { grid-column: 1 / -1; }
+.rel-barra { display: flex; gap: 2px; height: 16px; border-radius: 99px; overflow: hidden; background: var(--linha); margin-top: 10px; }
+.rel-barra span { display: block; height: 100%; }
+.rel-barra .p { background: var(--bom); }
+.rel-barra .v { background: var(--ruim); }
+.rel-barra .s { background: var(--linha-forte); }
+.rel-legenda { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--tinta-3); margin-top: 2px; }
+
+.rel-bloco { padding: 22px 30px; border-top: 1px solid var(--linha); }
+.rel-bloco h3, .rel-lote h3 { font-size: 16.5px; font-weight: 800; margin-bottom: 14px; }
+.rel-comp { display: grid; grid-template-columns: 170px minmax(0, 1fr) 64px; align-items: center; gap: 12px; padding: 6px 0; }
+.rel-comp-nome { font-size: 14.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rel-comp-nome small { color: var(--tinta-3); font-size: 12.5px; }
+.rel-comp-barra { position: relative; height: 14px; border-radius: 99px; background: var(--linha); }
+.rel-comp-barra span { display: block; height: 100%; border-radius: 99px; background: var(--fabro); }
+.rel-comp-barra.parto span { background: var(--abacaxi); }
+.rel-media { position: absolute; top: -5px; bottom: -5px; width: 0; border-left: 2px dashed var(--tinta-2); }
+.rel-comp-n { font-size: 16px; font-weight: 800; text-align: right; }
+.rel-nota { font-size: 12.5px; color: var(--tinta-3); margin-top: 10px; }
+
+.rel-lotes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 22px 30px; border-top: 1px solid var(--linha); }
+.rel-lote { border: 1px solid var(--linha); border-radius: 16px; padding: 18px; background: var(--papel); }
+.rel-lote-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.rel-lote-topo h3 { font-size: 22px; margin: 0; letter-spacing: -.02em; }
+.rel-lote-topo p { font-size: 13px; color: var(--tinta-3); margin-top: 2px; }
+.rel-lote-taxa { font-family: 'Montserrat', var(--fonte); font-size: 34px; font-weight: 900; color: var(--fabro); line-height: 1; }
+.rel-lote-nums { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13.5px; color: var(--tinta-2); margin: 10px 0 12px; }
+.rel-p, .rel-lote-nums .rel-p b { color: var(--bom); }
+.rel-v, .rel-lote-nums .rel-v b { color: var(--ruim); }
+.rel-ficha { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: 13.5px; }
+.rel-ficha dt { color: var(--tinta-3); }
+.rel-ficha dd { margin: 0; font-weight: 600; }
+.rel-numeros-lista { margin-top: 12px; }
+.rel-numeros-lista p { margin-top: 6px; padding: 10px 12px; border-radius: 10px; background: var(--papel-2); font-size: 13.5px; line-height: 1.7; font-weight: 600; word-spacing: 2px; }
+details.rel-numeros-lista summary { cursor: pointer; }
+
+.rel-grupos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--linha); }
+.rel-grupos .rel-bloco { border-top: none; }
+.rel-grupos .rel-bloco:nth-child(n + 3) { border-top: 1px solid var(--linha); }
+.rel-tabela { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.rel-tabela th { text-align: left; font-size: 11px; font-weight: 800; color: var(--tinta-3); text-transform: uppercase; letter-spacing: .05em; padding: 6px 6px; border-bottom: 1px solid var(--linha-forte); }
+.rel-tabela td { padding: 8px 6px; border-bottom: 1px solid var(--linha); }
+.rel-tabela tr:last-child td { border-bottom: none; }
+.rel-col-barra { width: 40%; white-space: nowrap; }
+.rel-mini { display: inline-block; vertical-align: middle; width: calc(100% - 58px); height: 8px; border-radius: 99px; background: var(--linha); overflow: hidden; margin-right: 8px; }
+.rel-mini span { display: block; height: 100%; background: var(--fabro); border-radius: 99px; }
+
+.rel-rodape { padding: 14px 30px; font-size: 12.5px; color: var(--tinta-3); border-top: 1px solid var(--linha); background: var(--papel-2); }
+.publico { padding: 20px 16px 60px; }
+.publico-acoes { text-align: center; margin-top: 16px; }
+
 /* ============================================================ curral */
 
 .curral { position: fixed; inset: 0; background: var(--fundo); z-index: 80; overflow-y: auto; padding: 18px 16px 40px; border-top: 6px solid var(--cor); }
@@ -714,6 +800,32 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
   .tabela th, .tabela td { padding: 7px 8px; }
   .mes-lotes { display: none; }
   .barra-dentro .nav-topo { display: none; }
+  .rel { border-radius: 16px; }
+  .rel-topo { padding: 18px 16px 20px; gap: 12px; }
+  .rel-logo { width: 52px; height: 52px; border-radius: 14px; }
+  .rel-titulo h1 { font-size: 24px; }
+  .rel-sub { font-size: 13px; }
+  .rel-destaque { grid-template-columns: 1fr; padding: 18px 16px; }
+  .rel-taxa-n { font-size: 56px; }
+  .rel-numeros { justify-content: flex-start; gap: 8px; }
+  .rel-numeros > div { min-width: 0; flex: 1 1 30%; padding: 10px 12px; }
+  .rel-n { font-size: 26px; }
+  .rel-bloco, .rel-lotes { padding: 18px 16px; }
+  .rel-lotes { grid-template-columns: 1fr; }
+  .rel-grupos { grid-template-columns: 1fr; }
+  .rel-grupos .rel-bloco + .rel-bloco { border-top: 1px solid var(--linha); }
+  .rel-comp { grid-template-columns: 112px minmax(0, 1fr) 46px; gap: 8px; }
+  .rel-comp-nome { font-size: 13px; }
+  .rel-comp-nome small { display: none; }
+  .rel-comp-n { font-size: 14.5px; }
+  .rel-tabela { font-size: 12.5px; }
+  .rel-tabela th { font-size: 9.5px; padding: 6px 3px; letter-spacing: .02em; }
+  .rel-tabela td { padding: 7px 3px; }
+  .rel-col-barra { width: auto; text-align: right; }
+  .rel-mini { display: none; }
+  .rel-rodape { padding: 12px 16px; }
+  .aviso-relatorio { padding: 12px 14px; gap: 10px; }
+  .aviso-relatorio-n { font-size: 24px; }
   .grande { font-size: 44px; }
   .abas { display: flex; }
   .aba { flex: 1 1 auto; }
@@ -727,7 +839,12 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 }
 
 @media print {
-  .barra-topo, .nav-baixo, .faixa-aviso, button, .botao { display: none !important; }
-  body { background: #fff; }
+  .barra-topo, .nav-baixo, .faixa-aviso, .faixa-erro, .nao-imprimir, button, .botao { display: none !important; }
+  body { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .cartao, .numero, .lote { box-shadow: none; }
+  .conteudo, .publico { padding: 0; max-width: none; }
+  .rel { border: none; box-shadow: none; border-radius: 0; max-width: none; }
+  .rel-lote, .rel-bloco, .rel-destaque, .rel-comp { break-inside: avoid; }
+  details.rel-numeros-lista > p { display: block; }
+  @page { margin: 12mm; }
 }

@@ -34,6 +34,13 @@ CREATE TABLE IF NOT EXISTS dados (
   salvo_em TEXT NOT NULL,
   salvo_por TEXT
 );
+CREATE TABLE IF NOT EXISTS compartilhados (
+  id TEXT PRIMARY KEY,
+  tipo TEXT NOT NULL,
+  json TEXT NOT NULL,
+  criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+  criado_por TEXT
+);
 CREATE TABLE IF NOT EXISTS historico (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   json TEXT NOT NULL,
@@ -131,7 +138,25 @@ app.post("/api/logout", (req, res) => {
   res.json({ ok: true });
 });
 
+/* relatório compartilhado: abre sem senha, só com o código do link, e só mostra aquele relatório */
+app.get("/api/publico/:id", (req, res) => {
+  const r = db.prepare("SELECT tipo, json, criado_em FROM compartilhados WHERE id = ?").get(String(req.params.id || ""));
+  if (!r) return res.status(404).json({ erro: "Esse relatório não existe ou foi apagado." });
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ tipo: r.tipo, relatorio: JSON.parse(r.json), criadoEm: r.criado_em });
+});
+
 app.use("/api", exigeLogin);
+
+app.post("/api/compartilhar", (req, res) => {
+  const rel = (req.body || {}).relatorio;
+  if (!rel || rel.tipo !== "toque" || !Array.isArray(rel.lotes)) return res.status(400).json({ erro: "Relatório inválido." });
+  /* código difícil de adivinhar: quem não tem o link não acha o relatório */
+  const id = crypto.randomBytes(9).toString("base64url");
+  db.prepare("INSERT INTO compartilhados (id, tipo, json, criado_por) VALUES (?, ?, ?, ?)")
+    .run(id, rel.tipo, JSON.stringify(rel), req.usuario.nome);
+  res.json({ id });
+});
 
 app.get("/api/eu", (req, res) => {
   res.json({ nome: req.usuario.nome, usuario: req.usuario.usuario, admin: !!req.usuario.admin });

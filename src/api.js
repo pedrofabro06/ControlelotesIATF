@@ -14,6 +14,8 @@ async function chamar(metodo, url, corpo) {
 export const api = {
   eu: () => chamar("GET", "/api/eu"),
   status: () => chamar("GET", "/api/status"),
+  compartilhar: (relatorio) => chamar("POST", "/api/compartilhar", { relatorio }),
+  publico: (id) => chamar("GET", "/api/publico/" + encodeURIComponent(id)),
   entrar: (usuario, senha) => chamar("POST", "/api/login", { usuario, senha }),
   sair: () => chamar("POST", "/api/logout"),
   ler: () => chamar("GET", "/api/dados"),

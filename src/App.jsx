@@ -340,6 +340,103 @@ function apartarLotes(d, op) {
   return { d: { ...d, lotes }, criados, prenhas: prenhas.length + prenhasSemNumero, vazias: vazias.length + vaziasSemNumero };
 }
 
+/* --------------------------------------------- relatório do toque */
+
+/* lotes que tiveram o toque num dia */
+const lotesDoToque = (d, data) =>
+  lotesIATF(d.lotes).filter((l) => l.datas.dg.feito === data || (l.conf && l.conf.dg && l.conf.dg.data === data));
+
+/* dias em que houve toque, do mais recente para o mais antigo */
+const diasDeToque = (d) =>
+  [...new Set(lotesIATF(d.lotes).filter((l) => l.datas.dg.feito && resultado(l).avaliadas > 0).map((l) => l.datas.dg.feito))]
+    .sort((a, b) => b.localeCompare(a));
+
+/* monta tudo o que o relatório mostra; fica pronto para virar link (sem depender do resto do sistema) */
+function montarRelatorioToque(d, data, autor) {
+  const lotes = lotesDoToque(d, data);
+  const nomeFaz = (id) => (d.fazendas.find((f) => f.id === id) || {}).nome || "";
+  const grupos = { touro: {}, inseminador: {}, categoria: {}, ecc: {} };
+  const somar = (g, k, p, v) => { const x = (grupos[g][k] = grupos[g][k] || { p: 0, v: 0 }); x.p += p; x.v += v; };
+  const partos = {};
+
+  const rl = lotes.map((l) => {
+    const r = resultado(l);
+    const cat = catDe(l) === "novilha" ? "Novilhas" : "Vacas";
+    const ecc = l.ecc ? `Escore ${l.ecc}` : "Sem escore";
+    const prenhas = [], vazias = [];
+    if (r.modo === "individual") {
+      l.animais.forEach((a) => {
+        if (a.s !== "prenha" && a.s !== "vazia") return;
+        const p = a.s === "prenha" ? 1 : 0;
+        (p ? prenhas : vazias).push(a.n);
+        somar("touro", a.touro || l.touro || "Sem touro", p, 1 - p);
+        somar("inseminador", a.inseminador || "Não informado", p, 1 - p);
+        somar("categoria", cat, p, 1 - p);
+        somar("ecc", ecc, p, 1 - p);
+        const ia = dataIAde(a, l);
+        if (p && ia) { const k = somaDias(ia, GEST(d.cfg)).slice(0, 7); partos[k] = (partos[k] || 0) + 1; }
+      });
+    } else if (r.modo === "total") {
+      somar("touro", l.touro || "Sem touro", r.prenhas, r.vazias);
+      somar("inseminador", "Não informado", r.prenhas, r.vazias);
+      somar("categoria", cat, r.prenhas, r.vazias);
+      somar("ecc", ecc, r.prenhas, r.vazias);
+      if (l.datas.iatf.feito && r.prenhas) { const k = somaDias(l.datas.iatf.feito, GEST(d.cfg)).slice(0, 7); partos[k] = (partos[k] || 0) + r.prenhas; }
+    }
+    const ia = l.datas.iatf.feito;
+    const m = (l.manejos || {}).dg;
+    return {
+      id: l.id, codigo: l.codigo, fazenda: nomeFaz(l.fazendaId), categoria: cat, pasto: l.pasto || "",
+      ecc: l.ecc || "", touro: l.touro || "", ia, diasGestacao: ia ? entreDias(ia, data) : null,
+      animais: cab(l), tocadas: r.avaliadas, prenhas: r.prenhas, vazias: r.vazias,
+      semResultado: r.modo === "individual" ? l.animais.filter((a) => !a.s).length : Math.max(0, cab(l) - r.avaliadas),
+      taxa: taxa(r.prenhas, r.avaliadas), listaPrenhas: prenhas, listaVazias: vazias, modo: r.modo,
+      horario: m && m.inicio && m.fim ? `${m.inicio} às ${m.fim}` : "",
+    };
+  });
+
+  const t = rl.reduce((a, x) => ({ tocadas: a.tocadas + x.tocadas, prenhas: a.prenhas + x.prenhas, vazias: a.vazias + x.vazias, semResultado: a.semResultado + x.semResultado, animais: a.animais + x.animais }),
+    { tocadas: 0, prenhas: 0, vazias: 0, semResultado: 0, animais: 0 });
+  const lista = (g) => Object.entries(grupos[g])
+    .map(([nome, x]) => ({ nome, p: x.p, v: x.v, t: x.p + x.v, taxa: taxa(x.p, x.p + x.v) }))
+    .sort((a, b) => b.t - a.t || a.nome.localeCompare(b.nome));
+
+  return {
+    tipo: "toque",
+    versao: 1,
+    data,
+    emitidoEm: new Date().toISOString(),
+    autor: autor || "",
+    gestacao: GEST(d.cfg),
+    fazendas: [...new Set(rl.map((x) => x.fazenda))],
+    lotes: rl,
+    totais: { ...t, taxa: taxa(t.prenhas, t.tocadas) },
+    grupos: { touro: lista("touro"), inseminador: lista("inseminador"), categoria: lista("categoria"), ecc: lista("ecc") },
+    partos: Object.entries(partos).sort().map(([mes, qtd]) => ({ mes, qtd })),
+  };
+}
+
+/* texto curto para o WhatsApp */
+function textoRelatorioToque(r) {
+  let t = `*RELATÓRIO DE TOQUE*\n_${diaSemana(r.data)} ${longo(r.data)} · ${r.fazendas.join(", ")}_\n\n`;
+  t += `🎯 *Prenhez geral: ${r.totais.taxa === null ? "—" : r.totais.taxa + "%"}*\n`;
+  t += `🐄 ${r.totais.tocadas} tocadas · ✅ ${r.totais.prenhas} prenhas · ❌ ${r.totais.vazias} vazias\n`;
+  r.lotes.forEach((l) => {
+    t += `\n*${l.codigo}* (${l.fazenda}, ${l.categoria.toLowerCase()})\n`;
+    t += `${l.prenhas} prenhas de ${l.tocadas} · *${l.taxa === null ? "—" : l.taxa + "%"}*`;
+    if (l.touro) t += ` · ${l.touro}`;
+    t += "\n";
+    if (l.listaVazias.length) t += `Vazias: ${l.listaVazias.join(", ")}\n`;
+  });
+  if (r.grupos.touro.length > 1) {
+    t += `\n*Por touro*\n` + r.grupos.touro.map((g) => `• ${g.nome}: ${g.taxa}% (${g.p}/${g.t})`).join("\n") + "\n";
+  }
+  if (r.partos.length) {
+    t += `\n*Partos previstos*\n` + r.partos.map((p) => `• ${nomeMes(p.mes + "-01")}: ${p.qtd}`).join("\n") + "\n";
+  }
+  return t.trim();
+}
+
 /* --------------------------------------------- estoque de medicamentos */
 
 const UNIDADES = { un: "un", ml: "ml", dose: "doses", frasco: "frascos" };
@@ -830,6 +927,7 @@ export default function App({ eu, sair, expirou }) {
   else if (r0 === "resumo") tela = <Resumo d={d} faz={faz} />;
   else if (r0 === "indices") tela = <Indices d={d} faz={faz} />;
   else if (r0 === "situacao") tela = <Situacao d={d} faz={faz} />;
+  else if (r0 === "relatorio-toque") tela = <PaginaRelatorioToque key={rota[1] || ""} d={d} eu={eu} dataRota={rota[1]} />;
   else if (r0 === "prenhas") tela = <Prenhas d={d} faz={faz} salvar={salvar} juntarVarios={juntarVarios} />;
   else if (r0 === "apartar") tela = <Apartar key={rota.join("/")} d={d} faz={faz} apartar={apartar} inicial={rota[1] ? rota[1].split(",") : []} />;
   else if (r0 === "exportar" || r0 === "importar") tela = <Exportar d={d} faz={faz} salvar={salvarDireto} salvarComEstoque={salvar} importar={r0 === "importar"} />;
@@ -839,7 +937,7 @@ export default function App({ eu, sair, expirou }) {
 
   const ativo = (r) => (r === "mais"
     ? ["mais", "prenhas", "apartar", "indices", "estoque", "resumo", "exportar", "importar", "ajustes"].includes(r0)
-    : r === r0 || (r === "" && ["lote", "novo"].includes(r0)) || (r === "exportar" && r0 === "importar") || (r === "prenhas" && r0 === "apartar"));
+    : r === r0 || (r === "" && ["lote", "novo"].includes(r0)) || (r === "exportar" && r0 === "importar") || (r === "prenhas" && r0 === "apartar") || (r === "manejo" && r0 === "relatorio-toque"));
 
   return (
     <div className="app">
@@ -1053,6 +1151,22 @@ function Inicio({ d, faz, agenda, aba, setAba, salvar }) {
           <span className="numero-sub">{geral.av ? `${geral.pr} de ${geral.av} avaliadas` : "sem toque lançado"}</span>
         </div>
       </div>
+
+      {(() => {
+        const ultimo = diasDeToque(d)[0];
+        if (!ultimo || emDias(ultimo) < -7) return null;
+        const r = montarRelatorioToque(d, ultimo);
+        return (
+          <a className="aviso-relatorio" href={"#/relatorio-toque/" + ultimo}>
+            <span className="aviso-relatorio-n">{pctTxt(r.totais.taxa)}</span>
+            <span className="aviso-relatorio-txt">
+              <b>Relatório do toque de {emDias(ultimo) === 0 ? "hoje" : emDias(ultimo) === -1 ? "ontem" : `${diaSemana(ultimo)} ${curto(ultimo)}`}</b>
+              <span>{r.lotes.map((l) => l.codigo).join(", ")} · {r.totais.prenhas} prenhas em {r.totais.tocadas} tocadas · gerar link para mandar</span>
+            </span>
+            <Icone n="seta" t={20} />
+          </a>
+        );
+      })()}
 
       <section className="cartao agenda">
         <div className="cartao-topo">
@@ -1273,6 +1387,11 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
           )}
         </div>
         <div className="acoes">
+          {!prenhasLote && res.avaliadas > 0 && lote.datas.dg.feito && (
+            <button type="button" className="fantasma" onClick={() => ir("#/relatorio-toque/" + lote.datas.dg.feito)}>
+              <Icone n="grafico" t={18} />Relatório do toque
+            </button>
+          )}
           {!prenhasLote && res.avaliadas > 0 && (
             <button type="button" className="fantasma" onClick={() => ir("#/apartar/" + lote.id)}>
               <Icone n="separar" t={18} />Apartar prenhas e vazias
@@ -2809,7 +2928,10 @@ function Manejo({ d, faz, mudarLote, abrirCurral }) {
     <Pagina
       titulo="Manejo"
       sub="Horário, de onde veio, pra onde foi e quantos passaram"
-      acoes={<button type="button" onClick={() => setRel({ tudo: true })}>Relatório dos manejos</button>}
+      acoes={<>
+        <button type="button" onClick={() => ir("#/relatorio-toque")}><Icone n="grafico" t={18} />Relatório do toque</button>
+        <button type="button" className="fantasma" onClick={() => setRel({ tudo: true })}>Relatório dos manejos</button>
+      </>}
     >
       <Abas itens={[{ id: "todas", nome: "Todas" }, ...d.fazendas]} valor={ondeId} mudar={setOndeId} />
 
@@ -4312,6 +4434,234 @@ function Situacao({ d, faz }) {
         <p className="aviso">Taxa = prenhas sobre as tocadas. Uma vaca inseminada duas vezes no período conta duas inseminações.</p>
       </section>
     </Pagina>
+  );
+}
+
+/* --------------------------------------------- relatório do toque  */
+
+const pctTxt = (v) => (v === null || v === undefined ? "—" : String(v).replace(".", ",") + "%");
+
+/* barra 100% com prenhas e vazias lado a lado */
+function BarraToque({ p, v, sem = 0 }) {
+  const tot = p + v + sem || 1;
+  return (
+    <div className="rel-barra" role="img" aria-label={`${p} prenhas, ${v} vazias${sem ? `, ${sem} sem resultado` : ""}`}>
+      {p > 0 && <span className="p" style={{ width: (p / tot) * 100 + "%" }} />}
+      {v > 0 && <span className="v" style={{ width: (v / tot) * 100 + "%" }} />}
+      {sem > 0 && <span className="s" style={{ width: (sem / tot) * 100 + "%" }} />}
+    </div>
+  );
+}
+
+function TabelaGrupo({ titulo, linhas }) {
+  if (!linhas.length) return null;
+  return (
+    <section className="rel-bloco">
+      <h3>{titulo}</h3>
+      <table className="rel-tabela">
+        <thead><tr><th>{titulo.replace("Por ", "")}</th><th>Tocadas</th><th>Prenhas</th><th>Vazias</th><th className="rel-col-barra">Prenhez</th></tr></thead>
+        <tbody>
+          {linhas.map((g) => (
+            <tr key={g.nome}>
+              <td><b>{g.nome}</b></td><td>{g.t}</td><td className="rel-p">{g.p}</td><td className="rel-v">{g.v}</td>
+              <td className="rel-col-barra">
+                <div className="rel-mini"><span style={{ width: (g.taxa || 0) + "%" }} /></div>
+                <b>{pctTxt(g.taxa)}</b>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/* o relatório em si: serve para a tela do sistema e para o link aberto sem senha */
+export function RelatorioToqueVisao({ r }) {
+  const [y, m, dd] = r.data.split("-").map(Number);
+  const diaLongo = DIAS_LONGO[new Date(y, m - 1, dd).getDay()];
+  const ordenados = [...r.lotes].sort((a, b) => (b.taxa || 0) - (a.taxa || 0));
+  const maxParto = Math.max(1, ...r.partos.map((p) => p.qtd));
+  const emitido = new Date(r.emitidoEm);
+
+  return (
+    <article className="rel">
+      <header className="rel-topo">
+        <img src="/logo.png" alt="" className="rel-logo" width="64" height="64" />
+        <div className="rel-titulo">
+          <p className="rel-marca">FABRO · Fruticultura e Agropecuária</p>
+          <h1>Relatório de toque</h1>
+          <p className="rel-sub">{diaLongo}, {longo(r.data)} · {r.fazendas.join(", ")} · {r.lotes.length} {r.lotes.length === 1 ? "lote" : "lotes"}</p>
+        </div>
+      </header>
+
+      <section className="rel-destaque">
+        <div className="rel-taxa">
+          <span className="rel-rot">Prenhez geral</span>
+          <span className="rel-taxa-n">{pctTxt(r.totais.taxa)}</span>
+          <span className="rel-rot-sub">{r.totais.prenhas} prenhas em {r.totais.tocadas} tocadas</span>
+        </div>
+        <div className="rel-numeros">
+          <div><span className="rel-n">{r.totais.tocadas}</span><span className="rel-rot">Tocadas</span></div>
+          <div className="p"><span className="rel-n">{r.totais.prenhas}</span><span className="rel-rot">Prenhas</span></div>
+          <div className="v"><span className="rel-n">{r.totais.vazias}</span><span className="rel-rot">Vazias</span></div>
+          {r.totais.semResultado > 0 && <div><span className="rel-n">{r.totais.semResultado}</span><span className="rel-rot">Sem resultado</span></div>}
+        </div>
+        <BarraToque p={r.totais.prenhas} v={r.totais.vazias} />
+        <p className="rel-legenda"><span className="ponto prenha" /> prenhas <span className="ponto vazia" /> vazias</p>
+      </section>
+
+      {r.lotes.length > 1 && (
+        <section className="rel-bloco">
+          <h3>Comparação entre os lotes</h3>
+          {ordenados.map((l) => (
+            <div className="rel-comp" key={l.id}>
+              <span className="rel-comp-nome"><b>{l.codigo}</b> <small>{l.fazenda}</small></span>
+              <div className="rel-comp-barra">
+                <span style={{ width: (l.taxa || 0) + "%" }} />
+                {r.totais.taxa !== null && <i className="rel-media" style={{ left: r.totais.taxa + "%" }} />}
+              </div>
+              <span className="rel-comp-n">{pctTxt(l.taxa)}</span>
+            </div>
+          ))}
+          <p className="rel-nota">Linha tracejada: prenhez geral do dia ({pctTxt(r.totais.taxa)}).</p>
+        </section>
+      )}
+
+      <section className="rel-lotes">
+        {r.lotes.map((l) => (
+          <div className="rel-lote" key={l.id}>
+            <div className="rel-lote-topo">
+              <div>
+                <h3>{l.codigo}</h3>
+                <p>{l.fazenda}{l.pasto ? ` · ${l.pasto}` : ""} · {l.categoria}</p>
+              </div>
+              <span className="rel-lote-taxa">{pctTxt(l.taxa)}</span>
+            </div>
+            <BarraToque p={l.prenhas} v={l.vazias} sem={l.semResultado} />
+            <div className="rel-lote-nums">
+              <span><b>{l.tocadas}</b> tocadas</span>
+              <span className="rel-p"><b>{l.prenhas}</b> prenhas</span>
+              <span className="rel-v"><b>{l.vazias}</b> vazias</span>
+              {l.semResultado > 0 && <span><b>{l.semResultado}</b> sem resultado</span>}
+            </div>
+            <dl className="rel-ficha">
+              {l.touro && <><dt>Touro</dt><dd>{l.touro}</dd></>}
+              {l.ia && <><dt>Inseminação</dt><dd>{longo(l.ia)}</dd></>}
+              {l.diasGestacao !== null && <><dt>Dias no toque</dt><dd>{l.diasGestacao} dias de prenhez</dd></>}
+              {l.ecc && <><dt>Escore</dt><dd>{l.ecc}</dd></>}
+              {l.horario && <><dt>Manejo</dt><dd>{l.horario}</dd></>}
+            </dl>
+            {l.listaVazias.length > 0 && (
+              <div className="rel-numeros-lista">
+                <span className="rel-rot">Vazias, para ressincronizar</span>
+                <p>{l.listaVazias.join(" · ")}</p>
+              </div>
+            )}
+            {l.listaPrenhas.length > 0 && (
+              <details className="rel-numeros-lista">
+                <summary className="rel-rot">Ver os números das {l.listaPrenhas.length} prenhas</summary>
+                <p>{l.listaPrenhas.join(" · ")}</p>
+              </details>
+            )}
+            {l.modo === "total" && <p className="rel-nota">Lançado só no total, sem os números das vacas.</p>}
+          </div>
+        ))}
+      </section>
+
+      <div className="rel-grupos">
+        {r.grupos.touro.length > 0 && <TabelaGrupo titulo="Por touro" linhas={r.grupos.touro} />}
+        {r.grupos.inseminador.some((g) => g.nome !== "Não informado") && <TabelaGrupo titulo="Por inseminador" linhas={r.grupos.inseminador} />}
+        {r.grupos.categoria.length > 1 && <TabelaGrupo titulo="Por categoria" linhas={r.grupos.categoria} />}
+        {r.grupos.ecc.some((g) => g.nome !== "Sem escore") && <TabelaGrupo titulo="Por escore" linhas={r.grupos.ecc} />}
+      </div>
+
+      {r.partos.length > 0 && (
+        <section className="rel-bloco">
+          <h3>Partos previstos das prenhas</h3>
+          {r.partos.map((p) => (
+            <div className="rel-comp" key={p.mes}>
+              <span className="rel-comp-nome"><b>{nomeMes(p.mes + "-01")}</b></span>
+              <div className="rel-comp-barra parto"><span style={{ width: (p.qtd / maxParto) * 100 + "%" }} /></div>
+              <span className="rel-comp-n">{p.qtd}</span>
+            </div>
+          ))}
+          <p className="rel-nota">Contado em {r.gestacao} dias a partir da inseminação de cada vaca.</p>
+        </section>
+      )}
+
+      <footer className="rel-rodape">
+        Emitido em {longo(emitido.toISOString().slice(0, 10))} às {String(emitido.getHours()).padStart(2, "0")}:{String(emitido.getMinutes()).padStart(2, "0")}
+        {r.autor ? ` por ${r.autor}` : ""} · Controle de Lotes Fabro
+      </footer>
+    </article>
+  );
+}
+
+/* tela do relatório dentro do sistema: escolhe o dia, imprime, copia e gera o link */
+function PaginaRelatorioToque({ d, eu, dataRota }) {
+  const dias = diasDeToque(d);
+  const [data, setData] = useState(dataRota && dias.includes(dataRota) ? dataRota : dias[0] || "");
+  const [link, setLink] = useState(null);
+  const [gerando, setGerando] = useState(false);
+  const [erro, setErro] = useState("");
+  const [copiado, setCopiado] = useState("");
+
+  if (!dias.length) {
+    return (
+      <Pagina titulo="Relatório de toque" voltar={{ h: "#/manejo", nome: "Manejo" }} estreita>
+        <p className="vazio">Ainda não tem toque lançado. O relatório aparece aqui depois que você lançar o resultado do toque de um lote.</p>
+      </Pagina>
+    );
+  }
+  const r = montarRelatorioToque(d, data, eu.nome);
+
+  const gerarLink = async () => {
+    setGerando(true); setErro("");
+    try {
+      const resp = await api.compartilhar(r);
+      if (resp.ok) setLink(`${window.location.origin}/#/ver/${resp.j.id}`);
+      else setErro((resp.j && resp.j.erro) || "Não deu para gerar o link agora.");
+    } catch { setErro("Sem internet agora. O link precisa de conexão."); }
+    setGerando(false);
+  };
+  const copiar = async (txt, qual) => {
+    try { await navigator.clipboard.writeText(txt); setCopiado(qual); setTimeout(() => setCopiado(""), 2000); } catch { /* copia na mão */ }
+  };
+
+  return (
+    <div className="pagina rel-pagina">
+      <div className="rel-acoes nao-imprimir">
+        <a className="voltar" href="#/manejo"><Icone n="voltar" t={18} />Manejo</a>
+        <div className="linha-form">
+          <div className="campo cresce">
+            <label htmlFor="rel-dia">Toque do dia</label>
+            <select id="rel-dia" value={data} onChange={(e) => { setData(e.target.value); setLink(null); }}>
+              {dias.map((x) => <option key={x} value={x}>{diaSemana(x)} {longo(x)} · {lotesDoToque(d, x).map((l) => l.codigo).join(", ")}</option>)}
+            </select>
+          </div>
+        </div>
+        <div className="botoes">
+          <button type="button" onClick={gerarLink} disabled={gerando}><Icone n="seta" t={16} />{gerando ? "Gerando…" : "Gerar link para mandar"}</button>
+          <button type="button" className="fantasma" onClick={() => window.print()}><Icone n="baixar" t={16} />Imprimir ou salvar PDF</button>
+          <button type="button" className="fantasma" onClick={() => copiar(textoRelatorioToque(r), "texto")}>{copiado === "texto" ? "Copiado" : "Copiar resumo para o WhatsApp"}</button>
+        </div>
+        {erro && <p className="erro-texto">{erro}</p>}
+        {link && (
+          <div className="rel-link">
+            <span className="rel-rot">Link do relatório, abre sem senha</span>
+            <input readOnly value={link} onFocus={(e) => e.target.select()} aria-label="Link do relatório" />
+            <div className="botoes">
+              <button type="button" className="mini" onClick={() => copiar(link, "link")}>{copiado === "link" ? "Copiado" : "Copiar link"}</button>
+              <a className="botao mini fantasma" href={"https://wa.me/?text=" + encodeURIComponent(`Relatório do toque de ${longo(r.data)}: ${link}`)} target="_blank" rel="noreferrer">Mandar no WhatsApp</a>
+              <a className="botao mini fantasma" href={link} target="_blank" rel="noreferrer">Abrir</a>
+            </div>
+            <p className="aviso">O link mostra o relatório como está agora. Se mudar algum resultado, gere um link novo.</p>
+          </div>
+        )}
+      </div>
+      <RelatorioToqueVisao r={r} />
+    </div>
   );
 }
 
