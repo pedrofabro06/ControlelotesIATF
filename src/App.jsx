@@ -467,9 +467,20 @@ const usoDaEtapa = (est, etapa, cat) =>
     .filter((u) => u.etapa === etapa)
     .map((u) => ({ produtoId: u.produtoId, qtd: Number(cat === "novilha" ? u.novilha : u.vaca) || 0 }))
     .filter((u) => u.qtd > 0);
+/* efeito de cada movimentação no saldo: entrada soma, saída tira; correção e estorno já vêm com o sinal */
+const efeitoMov = (m) => (m.tipo === "entrada" ? 1 : m.tipo === "saida" ? -1 : 1) * Number(m.qtd || 0);
 const saldoDe = (est, produtoId) =>
-  est.movs.filter((m) => m.produtoId === produtoId)
-    .reduce((s, m) => s + (m.tipo === "entrada" ? 1 : m.tipo === "saida" ? -1 : 1) * Number(m.qtd || 0), 0);
+  est.movs.filter((m) => m.produtoId === produtoId).reduce((s, m) => s + efeitoMov(m), 0);
+
+/* nada sai do histórico: desfazer um lançamento cria um estorno com o efeito contrário */
+function estornar(m, obs) {
+  return {
+    id: `${Date.now()}-e-${m.id}`, produtoId: m.produtoId, data: hojeISO(), tipo: "estorno",
+    qtd: -efeitoMov(m), ref: m.id, fazendaId: m.fazendaId || null,
+    loteId: m.loteId || null, loteCodigo: m.loteCodigo || "", etapa: m.etapa || null, auto: !!m.auto, obs,
+  };
+}
+const fazendaDoMov = (d, m) => m.fazendaId || (d.lotes.find((l) => l.id === m.loteId) || {}).fazendaId || null;
 
 /* quando uma etapa passa a feita, sai do estoque o que o protocolo usa; quando é desfeita, volta */
 function sincronizarEstoque(antes, depois) {
@@ -493,12 +504,22 @@ function sincronizarEstoque(antes, depois) {
           movs = [...movs, {
             id: `${Date.now()}-${l.id}-${k}-${i}`, produtoId: u.produtoId, data: l.datas[k].feito, tipo: "saida",
             qtd: u.qtd * animais, animais, loteId: l.id, loteCodigo: l.codigo, etapa: k, auto: true,
+            fazendaId: l.fazendaId,
           }];
           mudou = true;
         });
       } else if (feitoAntes && !feitoDepois) {
-        const resto = movs.filter((m) => !(m.auto && m.loteId === l.id && m.etapa === k));
-        if (resto.length !== movs.length) { movs = resto; mudou = true; }
+        /* etapa desfeita: as saídas dela ficam no histórico, estornadas */
+        const hoje = hojeISO();
+        const alvo = movs.filter((m) => m.auto && m.tipo === "saida" && m.loteId === l.id && m.etapa === k && !m.estornadoEm);
+        if (alvo.length) {
+          const ids = new Set(alvo.map((m) => m.id));
+          movs = [
+            ...movs.map((m) => (ids.has(m.id) ? { ...m, estornadoEm: hoje } : m)),
+            ...alvo.map((m) => estornar(m, `${NOME_ETAPA[k] || k} desfeita no ${l.codigo}`)),
+          ];
+          mudou = true;
+        }
       }
     });
   });
@@ -922,7 +943,7 @@ export default function App({ eu, sair, expirou }) {
       />
     );
   } else if (r0 === "animais") tela = <Animais d={d} faz={faz} mudarLote={mudarLote} trocarNumero={trocarNumero} />;
-  else if (r0 === "estoque") tela = <Estoque d={d} salvar={salvar} />;
+  else if (r0 === "estoque") tela = <Estoque d={d} salvar={salvar} eu={eu} />;
   else if (r0 === "manejo") tela = <Manejo d={d} faz={faz} mudarLote={mudarLote} abrirCurral={setCurralLotes} />;
   else if (r0 === "resumo") tela = <Resumo d={d} faz={faz} />;
   else if (r0 === "indices") tela = <Indices d={d} faz={faz} />;
@@ -1258,7 +1279,7 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
   const estoqueDaEtapa = (k) => {
     if (!ETAPAS_USO.includes(k)) return null;
     if (lote.datas[k].feito) {
-      const ms = est.movs.filter((m) => m.auto && m.loteId === lote.id && m.etapa === k);
+      const ms = est.movs.filter((m) => m.auto && m.tipo === "saida" && !m.estornadoEm && m.loteId === lote.id && m.etapa === k);
       if (!ms.length) return null;
       return "Saiu do estoque: " + ms.map((m) => `${fmtQtd(m.qtd)} ${UNIDADES[nomeProd(m.produtoId).unidade]} de ${nomeProd(m.produtoId).nome.toLowerCase()}`).join(", ");
     }
@@ -3497,6 +3518,7 @@ function Projecoes({ d, faz, salvar }) {
   const est = estoqueDe(d);
   const nec = necessidade(d);
   const faltando = est.produtos
+    .filter((p) => !p.arquivado)
     .map((p) => {
       const n = nec[p.id];
       if (!n) return null;
@@ -3597,15 +3619,18 @@ function Projecoes({ d, faz, salvar }) {
 
 const NOME_ETAPA = { d0: "Protocolo (D0)", retirada: "Retirada", iatf: "Inseminação" };
 
-function Estoque({ d, salvar }) {
+function Estoque({ d, salvar, eu }) {
   const est = estoqueDe(d);
   const nec = necessidade(d);
   const gravarEst = (novoEst) => salvar({ ...d, estoque: novoEst });
-  const prod = (pid) => est.produtos.find((p) => p.id === pid) || { nome: "produto apagado", unidade: "un" };
+  const prod = (pid) => est.produtos.find((p) => p.id === pid) || { nome: "produto sem nome", unidade: "un" };
+  /* produto tirado da lista fica arquivado: some das contas e dos lançamentos, mas o histórico fica */
+  const ativos = est.produtos.filter((p) => !p.arquivado);
+  const arquivados = est.produtos.filter((p) => p.arquivado);
 
   /* lançamento */
   const [tipo, setTipo] = useState("entrada");
-  const [lanc, setLanc] = useState({ produtoId: est.produtos[0] ? est.produtos[0].id : "", qtd: "", data: hojeISO(), obs: "" });
+  const [lanc, setLanc] = useState({ produtoId: ativos[0] ? ativos[0].id : "", qtd: "", data: hojeISO(), obs: "", fazendaId: d.fazendas[0].id });
   const [msg, setMsg] = useState("");
   const lancar = (e) => {
     e.preventDefault();
@@ -3619,7 +3644,7 @@ function Estoque({ d, salvar }) {
     } else {
       mov = { tipo, qtd: q, obs: lanc.obs.trim() };
     }
-    gravarEst({ ...est, movs: [...est.movs, { id: String(Date.now()), produtoId: lanc.produtoId, data: lanc.data, ...mov }] });
+    gravarEst({ ...est, movs: [...est.movs, { id: String(Date.now()), produtoId: lanc.produtoId, data: lanc.data, fazendaId: lanc.fazendaId, por: eu ? eu.nome : "", ...mov }] });
     setLanc({ ...lanc, qtd: "", obs: "" });
     setMsg(tipo === "entrada" ? "Entrada lançada." : tipo === "saida" ? "Saída lançada." : "Saldo corrigido.");
   };
@@ -3646,17 +3671,23 @@ function Estoque({ d, salvar }) {
     gravarEst({ ...est, produtos: [...est.produtos, p] });
     setNovoProd({ nome: "", unidade: "ml" });
   };
-  const apagarProduto = (p) => {
-    if (!window.confirm(`Tirar ${p.nome} da lista? O histórico dele continua guardado.`)) return;
-    gravarEst({ ...est, produtos: est.produtos.filter((x) => x.id !== p.id), uso: est.uso.filter((u) => u.produtoId !== p.id) });
+  const arquivarProduto = (p) => {
+    if (!window.confirm(`Tirar ${p.nome} da lista? Ele fica arquivado e todo o histórico dele continua guardado.`)) return;
+    gravarEst({ ...est, produtos: est.produtos.map((x) => (x.id === p.id ? { ...x, arquivado: hojeISO() } : x)), uso: est.uso.filter((u) => u.produtoId !== p.id) });
     setUso(uso.filter((u) => u.produtoId !== p.id));
   };
+  const reativarProduto = (p) =>
+    gravarEst({ ...est, produtos: est.produtos.map((x) => (x.id === p.id ? (({ arquivado, ...r }) => r)(x) : x)) });
 
-  const [verTudo, setVerTudo] = useState(false);
-  const historico = [...est.movs].sort((a, b) => b.data.localeCompare(a.data) || String(b.id).localeCompare(String(a.id)));
-  const apagarMov = (m) => {
-    const aviso = m.auto ? " A etapa do lote continua marcada como feita; só o desconto do estoque é desfeito." : "";
-    if (window.confirm(`Apagar este lançamento?${aviso}`)) gravarEst({ ...est, movs: est.movs.filter((x) => x.id !== m.id) });
+  /* estornar: o lançamento continua no histórico e entra outro com o efeito contrário */
+  const estornarMov = (m) => {
+    const aviso = m.auto && m.tipo === "saida" ? " A etapa do lote continua marcada como feita; só o desconto do estoque volta." : "";
+    if (!window.confirm(`Estornar este lançamento? Ele continua no histórico, marcado como estornado.${aviso}`)) return;
+    const hoje = hojeISO();
+    gravarEst({
+      ...est,
+      movs: [...est.movs.map((x) => (x.id === m.id ? { ...x, estornadoEm: hoje } : x)), { ...estornar(m, "Estornado à mão"), por: eu ? eu.nome : "" }],
+    });
   };
 
   /* quanto um animal usa no protocolo inteiro */
@@ -3665,8 +3696,8 @@ function Estoque({ d, salvar }) {
   return (
     <Pagina titulo="Estoque" sub="Medicamentos e sêmen da inseminação. Cada etapa marcada no lote desconta sozinha.">
       <div className="estoque-grade">
-        {est.produtos.length === 0 && <p className="vazio">Nenhum produto cadastrado. Adicione abaixo.</p>}
-        {est.produtos.map((p) => {
+        {ativos.length === 0 && <p className="vazio">Nenhum produto cadastrado. Adicione abaixo.</p>}
+        {ativos.map((p) => {
           const saldo = saldoDe(est, p.id);
           const n = nec[p.id] || { lotes: 0, projecoes: 0 };
           const precisa = n.lotes + n.projecoes;
@@ -3719,7 +3750,13 @@ function Estoque({ d, salvar }) {
               <div className="campo">
                 <label htmlFor="es-prod">Produto</label>
                 <select id="es-prod" value={lanc.produtoId} onChange={(e) => setLanc({ ...lanc, produtoId: e.target.value })}>
-                  {est.produtos.map((p) => <option key={p.id} value={p.id}>{p.nome} ({fmtQtd(saldoDe(est, p.id))} {UNIDADES[p.unidade]})</option>)}
+                  {ativos.map((p) => <option key={p.id} value={p.id}>{p.nome} ({fmtQtd(saldoDe(est, p.id))} {UNIDADES[p.unidade]})</option>)}
+                </select>
+              </div>
+              <div className="campo">
+                <label htmlFor="es-faz">Fazenda</label>
+                <select id="es-faz" value={lanc.fazendaId} onChange={(e) => setLanc({ ...lanc, fazendaId: e.target.value })}>
+                  {d.fazendas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
                 </select>
               </div>
               <div className="dupla">
@@ -3744,29 +3781,6 @@ function Estoque({ d, salvar }) {
             </form>
           </section>
 
-          <section className="cartao">
-            <button type="button" className="dobra" onClick={() => setVerTudo(!verTudo)} aria-expanded={verTudo}>
-              <span>Histórico <span className="contador">{historico.length}</span></span>
-              <span className="seta">{verTudo ? "mostrar menos" : "ver tudo"}</span>
-            </button>
-            {historico.length === 0 && <p className="vazio" style={{ marginTop: 10 }}>Nada lançado ainda.</p>}
-            {(verTudo ? historico : historico.slice(0, 8)).map((m) => (
-              <div className={"mov mov-" + m.tipo} key={m.id}>
-                <span className="mov-qtd">
-                  {m.tipo === "entrada" || (m.tipo === "ajuste" && m.qtd > 0) ? "+" : "−"}{fmtQtd(Math.abs(m.qtd))}
-                  <small> {UNIDADES[prod(m.produtoId).unidade]}</small>
-                </span>
-                <span className="mov-corpo">
-                  <b>{prod(m.produtoId).nome}</b>
-                  <span className="ag-loc">
-                    {curto(m.data)} · {m.tipo === "entrada" ? "entrada" : m.tipo === "ajuste" ? "correção de saldo" : m.auto ? `${NOME_ETAPA[m.etapa] || m.etapa} do ${m.loteCodigo}, ${m.animais} animais` : "saída"}
-                    {m.obs ? ` · ${m.obs}` : ""}
-                  </span>
-                </span>
-                <button type="button" className="fantasma mini perigo" onClick={() => apagarMov(m)}>Apagar</button>
-              </div>
-            ))}
-          </section>
         </div>
 
         <div className="coluna">
@@ -3782,7 +3796,7 @@ function Estoque({ d, salvar }) {
               {uso.map((u, i) => (
                 <div className="uso-linha" key={u.id}>
                   <select aria-label="Produto" value={u.produtoId} onChange={(e) => mudarUso(i, "produtoId", e.target.value)}>
-                    {est.produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+                    {ativos.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
                   </select>
                   <select aria-label="Etapa" value={u.etapa} onChange={(e) => mudarUso(i, "etapa", e.target.value)}>
                     {ETAPAS_USO.map((k) => <option key={k} value={k}>{ETAPAS.find((e) => e.k === k).nome}</option>)}
@@ -3794,8 +3808,8 @@ function Estoque({ d, salvar }) {
               ))}
             </div>
             <div className="botoes" style={{ marginTop: 12 }}>
-              <button type="button" className="fantasma mini" disabled={!est.produtos.length}
-                onClick={() => setUso([...uso, { id: "u" + Date.now(), produtoId: est.produtos[0].id, etapa: "d0", vaca: "", novilha: "" }])}>
+              <button type="button" className="fantasma mini" disabled={!ativos.length}
+                onClick={() => setUso([...uso, { id: "u" + Date.now(), produtoId: ativos[0].id, etapa: "d0", vaca: "", novilha: "" }])}>
                 <Icone n="mais" t={15} />Adicionar produto ao protocolo
               </button>
             </div>
@@ -3807,13 +3821,25 @@ function Estoque({ d, salvar }) {
 
           <section className="cartao">
             <h2>Produtos</h2>
-            {est.produtos.map((p) => (
+            {ativos.map((p) => (
               <div className="linha-lista" key={p.id}>
                 <span className="linha-nome">{p.nome}</span>
                 <span className="linha-info">em {UNIDADES[p.unidade]}</span>
-                <button type="button" className="fantasma mini perigo" onClick={() => apagarProduto(p)}>Tirar</button>
+                <button type="button" className="fantasma mini perigo" onClick={() => arquivarProduto(p)}>Tirar</button>
               </div>
             ))}
+            {arquivados.length > 0 && (
+              <details className="lista-dobra">
+                <summary>Arquivados ({arquivados.length}), o histórico deles continua guardado</summary>
+                {arquivados.map((p) => (
+                  <div className="linha-lista" key={p.id}>
+                    <span className="linha-nome">{p.nome}</span>
+                    <span className="linha-info">arquivado em {longo(p.arquivado)}, saldo {fmtQtd(saldoDe(est, p.id))} {UNIDADES[p.unidade]}</span>
+                    <button type="button" className="fantasma mini" onClick={() => reativarProduto(p)}>Voltar para a lista</button>
+                  </div>
+                ))}
+              </details>
+            )}
             <form onSubmit={addProduto} className="linha-form" style={{ marginTop: 12 }}>
               <div className="campo cresce">
                 <label htmlFor="np-nome">Produto novo</label>
@@ -3830,7 +3856,132 @@ function Estoque({ d, salvar }) {
           </section>
         </div>
       </div>
+
+      <HistoricoEstoque d={d} est={est} prod={prod} estornarMov={estornarMov} />
     </Pagina>
+  );
+}
+
+/* histórico completo do estoque: nada é apagado, só estornado; separado por fazenda */
+function HistoricoEstoque({ d, est, prod, estornarMov }) {
+  const [fz, setFz] = useState("todas");
+  const [tipo, setTipo] = useState("todos");
+  const [produto, setProduto] = useState("todos");
+  const [qtdMeses, setQtdMeses] = useState(3);
+
+  const nomeFaz = (id) => (id ? (d.fazendas.find((f) => f.id === id) || {}).nome || "Fazenda apagada" : "Sem fazenda");
+  const todos = est.movs.map((m) => ({ ...m, fz: fazendaDoMov(d, m) }));
+  const temSemFazenda = todos.some((m) => !m.fz);
+  const lista = todos
+    .filter((m) => fz === "todas" || (fz === "sem" ? !m.fz : m.fz === fz))
+    .filter((m) => tipo === "todos" || m.tipo === tipo || (tipo === "saida" && m.tipo === "saida"))
+    .filter((m) => produto === "todos" || m.produtoId === produto)
+    .sort((a, b) => b.data.localeCompare(a.data) || String(b.id).localeCompare(String(a.id)));
+
+  /* resumo do que entrou e saiu, por produto, no recorte escolhido */
+  const resumo = {};
+  lista.forEach((m) => {
+    const r = (resumo[m.produtoId] = resumo[m.produtoId] || { entrou: 0, saiu: 0, outros: 0 });
+    const e = efeitoMov(m);
+    if (m.tipo === "entrada") r.entrou += e;
+    else if (m.tipo === "saida") r.saiu += -e;
+    else r.outros += e;
+  });
+
+  const meses = {};
+  lista.forEach((m) => { (meses[m.data.slice(0, 7)] = meses[m.data.slice(0, 7)] || []).push(m); });
+  const chaves = Object.keys(meses).sort((a, b) => b.localeCompare(a));
+  const visiveis = chaves.slice(0, qtdMeses);
+
+  const descricao = (m) => {
+    if (m.tipo === "entrada") return "entrada";
+    if (m.tipo === "ajuste") return "correção de saldo";
+    if (m.tipo === "estorno") return `estorno${m.loteCodigo ? ` do ${m.loteCodigo}` : ""}`;
+    return m.auto ? `${NOME_ETAPA[m.etapa] || m.etapa} do ${m.loteCodigo}, ${m.animais} animais` : "saída";
+  };
+
+  return (
+    <section className="cartao historico-estoque">
+      <div className="cartao-topo">
+        <h2>Histórico de movimentações <span className="contador">{est.movs.length}</span></h2>
+      </div>
+      <p className="aviso" style={{ marginTop: 0 }}>
+        Tudo fica guardado. Nada é apagado: um lançamento errado é estornado, e os dois continuam aqui.
+      </p>
+
+      <div className="filtros-linha" style={{ marginTop: 12 }}>
+        <Abas itens={[{ id: "todas", nome: "Todas" }, ...d.fazendas.map((f) => ({ id: f.id, nome: f.nome })), ...(temSemFazenda ? [{ id: "sem", nome: "Sem fazenda" }] : [])]}
+          valor={fz} mudar={setFz} />
+      </div>
+      <div className="dupla">
+        <div className="campo">
+          <label htmlFor="he-tipo">Tipo</label>
+          <select id="he-tipo" value={tipo} onChange={(e) => setTipo(e.target.value)}>
+            <option value="todos">Todos</option>
+            <option value="entrada">Entradas</option>
+            <option value="saida">Saídas</option>
+            <option value="ajuste">Correções de saldo</option>
+            <option value="estorno">Estornos</option>
+          </select>
+        </div>
+        <div className="campo">
+          <label htmlFor="he-prod">Produto</label>
+          <select id="he-prod" value={produto} onChange={(e) => setProduto(e.target.value)}>
+            <option value="todos">Todos</option>
+            {est.produtos.map((p) => <option key={p.id} value={p.id}>{p.nome}{p.arquivado ? " (arquivado)" : ""}</option>)}
+          </select>
+        </div>
+      </div>
+
+      {Object.keys(resumo).length > 0 && (
+        <div className="tabela-rolar" style={{ marginBottom: 14 }}>
+          <table className="tabela">
+            <thead><tr><th>{fz === "todas" ? "Todas as fazendas" : nomeFaz(fz === "sem" ? null : fz)}</th><th>Entrou</th><th>Saiu</th><th>Correções e estornos</th></tr></thead>
+            <tbody>
+              {Object.entries(resumo).map(([pid, r]) => (
+                <tr key={pid}>
+                  <td><b>{prod(pid).nome}</b></td>
+                  <td className="bom-texto">{r.entrou ? "+" + fmtQtd(r.entrou) : "—"}</td>
+                  <td className="ruim-texto">{r.saiu ? "−" + fmtQtd(r.saiu) : "—"}</td>
+                  <td>{r.outros ? (r.outros > 0 ? "+" : "−") + fmtQtd(Math.abs(r.outros)) : "—"} <small>{UNIDADES[prod(pid).unidade]}</small></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {lista.length === 0 && <p className="vazio">Nada lançado com esses filtros.</p>}
+      {visiveis.map((k) => (
+        <div key={k} className="hist-mes">
+          <h3 className="hist-mes-titulo">{nomeMes(k + "-01")} <span>{meses[k].length}</span></h3>
+          {meses[k].map((m) => (
+            <div className={"mov mov-" + m.tipo + (m.estornadoEm ? " estornado" : "")} key={m.id}>
+              <span className="mov-qtd">
+                {efeitoMov(m) >= 0 ? "+" : "−"}{fmtQtd(Math.abs(m.qtd))}
+                <small> {UNIDADES[prod(m.produtoId).unidade]}</small>
+              </span>
+              <span className="mov-corpo">
+                <b>{prod(m.produtoId).nome}{prod(m.produtoId).arquivado ? " (arquivado)" : ""}</b>
+                <span className="ag-loc">
+                  {curto(m.data)} · <span className="mov-faz">{nomeFaz(m.fz)}</span> · {descricao(m)}
+                  {m.obs ? ` · ${m.obs}` : ""}{m.por ? ` · ${m.por}` : ""}
+                </span>
+                {m.estornadoEm && <span className="mov-estornado">estornado em {curto(m.estornadoEm)}</span>}
+              </span>
+              {!m.estornadoEm && m.tipo !== "estorno" && (
+                <button type="button" className="fantasma mini" onClick={() => estornarMov(m)}>Estornar</button>
+              )}
+            </div>
+          ))}
+        </div>
+      ))}
+      {chaves.length > qtdMeses && (
+        <button type="button" className="fantasma largo" style={{ marginTop: 12 }} onClick={() => setQtdMeses(qtdMeses + 6)}>
+          Ver meses mais antigos ({chaves.length - qtdMeses})
+        </button>
+      )}
+    </section>
   );
 }
 
@@ -4913,19 +5064,20 @@ function Exportar({ d, faz, salvar, salvarComEstoque, importar }) {
     if (tipo === "estoque") {
       const est = estoqueDe(d);
       const pr = (pid) => est.produtos.find((p) => p.id === pid) || { nome: "produto apagado", unidade: "un" };
-      const l = ["Data;Produto;Unidade;Tipo;Quantidade;Lote;Etapa;Animais;Observacao"];
+      const l = ["Data;Fazenda;Produto;Unidade;Tipo;Quantidade;Lote;Etapa;Animais;Estornado em;Lancado por;Observacao"];
       [...est.movs].sort((a, b) => a.data.localeCompare(b.data)).forEach((m) => {
-        const sinal = m.tipo === "saida" ? -1 : 1;
+        const fz = fazendaDoMov(d, m);
         l.push([
-          longo(m.data), pr(m.produtoId).nome, UNIDADES[pr(m.produtoId).unidade],
-          m.tipo === "ajuste" ? "correcao" : m.tipo, String(sinal * m.qtd).replace(".", ","),
+          longo(m.data), fz ? faz(fz).nome : "", pr(m.produtoId).nome, UNIDADES[pr(m.produtoId).unidade],
+          m.tipo === "ajuste" ? "correcao" : m.tipo, String(efeitoMov(m)).replace(".", ","),
           m.loteCodigo || "", m.etapa ? NOME_ETAPA[m.etapa] || m.etapa : "", m.animais || "",
+          m.estornadoEm ? longo(m.estornadoEm) : "", m.por || "",
           (m.obs || "").replace(/[;\n]/g, " "),
         ].join(";"));
       });
       l.push("");
       l.push("Saldo atual");
-      est.produtos.forEach((p) => l.push([p.nome, UNIDADES[p.unidade], String(saldoDe(est, p.id)).replace(".", ",")].join(";")));
+      est.produtos.forEach((p) => l.push([p.nome + (p.arquivado ? " (arquivado)" : ""), UNIDADES[p.unidade], String(saldoDe(est, p.id)).replace(".", ",")].join(";")));
       return l.join("\n");
     }
     const l = ["Fazenda;Lote;Local;Animal;Entrou;VeioDoLote;Inseminada;Touro;Situacao;PartoPrevisto"];
