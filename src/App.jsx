@@ -104,10 +104,28 @@ function previsoes(lote, cfg) {
 }
 const proximaEtapa = (lote) => ETAPAS.find((e) => !lote.datas[e.k].feito) || null;
 
+/* Grupos de animais dentro de um lote. Só o grupo "protocolo" é trabalhado: conta como
+   protocolado, desconta estoque e entra na taxa de prenhez. As prenhas e o refugo só estão
+   no lote, junto no pasto, e ninguém mexe nelas. */
+const GRUPOS = [
+  { k: "protocolo", nome: "Para protocolar", curto: "Protocolo", uma: "do protocolo", acao: "fazer", cor: "var(--e-d0)" },
+  { k: "prenha", nome: "Prenhas no lote", curto: "Prenhas", uma: "prenha do lote", acao: "não mexer", cor: "var(--bom)" },
+  { k: "refugo", nome: "Refugo", curto: "Refugo", uma: "refugo", acao: "não mexer", cor: "var(--tinta-3)" },
+];
+const grupoDe = (a) => (a && (a.grupo === "prenha" || a.grupo === "refugo") ? a.grupo : "protocolo");
+const grupoInfo = (k) => GRUPOS.find((g) => g.k === k) || GRUPOS[0];
+const doProtocolo = (l) => l.animais.filter((a) => grupoDe(a) === "protocolo");
+const doGrupo = (l, g) => l.animais.filter((a) => grupoDe(a) === g && a.s !== "fora");
+const semNumeroDo = (l, g) => Number(g === "protocolo" ? l.cabecas : g === "prenha" ? l.cabecasPrenhas : l.cabecasRefugo) || 0;
+const qtdGrupo = (l, g) => doGrupo(l, g).length + semNumeroDo(l, g);
+/* tudo o que está no lote, protocolo, prenhas e refugo, com e sem número */
+const totalLote = (l) => l.animais.filter((a) => a.s !== "fora").length + semNumeroDo(l, "protocolo") + semNumeroDo(l, "prenha") + semNumeroDo(l, "refugo");
+
 /* resultado do lote: usa o número por número quando existe, senão o total lançado */
 function resultado(lote) {
-  const pr = lote.animais.filter((a) => a.s === "prenha").length;
-  const vz = lote.animais.filter((a) => a.s === "vazia").length;
+  const animais = doProtocolo(lote);
+  const pr = animais.filter((a) => a.s === "prenha").length;
+  const vz = animais.filter((a) => a.s === "vazia").length;
   if (pr + vz > 0) return { prenhas: pr, vazias: vz, avaliadas: pr + vz, modo: "individual" };
   const t = lote.dgTotal;
   if (t && t.prenhas + t.vazias > 0)
@@ -139,6 +157,7 @@ function ficha(n, d) {
         prenhas: ehPrenhas(l),
         origem: a.origem || "",
         inseminador: a.inseminador || "",
+        grupo: ehPrenhas(l) ? "protocolo" : grupoDe(a),
       };
     })
     .sort((x, y) => (x.protocolo < y.protocolo ? 1 : -1));
@@ -152,6 +171,14 @@ function LinhaFicha({ h, cfg }) {
         <strong>{h.lote.codigo}</strong>, {h.fazenda}, lote de prenhas desde {longo(h.protocolo)}
         {h.origem ? `, veio do ${h.origem}` : ""}<br />
         {h.ia ? `inseminada ${longo(h.ia)}${h.touro ? ` com ${h.touro}` : ""}, parto previsto ${longo(somaDias(h.ia, GEST(cfg)))}` : "sem data de inseminação"}
+      </>
+    );
+  }
+  if (h.grupo !== "protocolo") {
+    return (
+      <>
+        <strong>{h.lote.codigo}</strong>, {h.fazenda}<br />
+        estava no lote como <b>{grupoInfo(h.grupo).uma}</b>, sem protocolo
       </>
     );
   }
@@ -170,7 +197,8 @@ function LinhaFicha({ h, cfg }) {
 const GEST = (cfg) => cfg.gestacao || 285;
 
 const dataIAde = (a, l) => a.dataIA || l.datas.iatf.feito || null;
-const cab = (l) => l.animais.length + (Number(l.cabecas) || 0);
+/* animais do protocolo: é o número que importa para protocolo, estoque e taxa */
+const cab = (l) => doProtocolo(l).length + (Number(l.cabecas) || 0);
 const semNumeros = (l) => (Number(l.cabecas) || 0) > 0;
 const entradaDe = (a, l) => a.entrou || l.criadoEm || l.datas.d0.feito || l.datas.d0.prev || null;
 const SITUACAO = { "": "sem resultado", prenha: "prenha", vazia: "vazia", fora: "fora do lote" };
@@ -288,8 +316,13 @@ function apartarLotes(d, op) {
   let prenhasSemNumero = 0, vaziasSemNumero = 0;
   fontes.forEach((l) => {
     const r = resultado(l);
+    /* prenhas que já estavam no lote, fora do protocolo, vão junto para o lote de prenhas */
+    doGrupo(l, "prenha").forEach((a) => {
+      prenhas.push({ n: a.n, entrou: data, origem: l.codigo, s: "prenha", obs: [a.obs, "já estava prenha, sem IATF"].filter(Boolean).join(" · ") });
+    });
+    prenhasSemNumero += semNumeroDo(l, "prenha");
     if (r.modo === "total") { prenhasSemNumero += r.prenhas; vaziasSemNumero += r.vazias; return; }
-    l.animais.forEach((a) => {
+    doProtocolo(l).forEach((a) => {
       const base = { n: a.n, entrou: data, origem: l.codigo, ...(a.obs ? { obs: a.obs } : {}) };
       if (a.s === "prenha") {
         prenhas.push({ ...base, s: "prenha", dataIA: dataIAde(a, l), touro: a.touro || l.touro || "", ...(a.inseminador ? { inseminador: a.inseminador } : {}) });
@@ -366,7 +399,7 @@ function montarRelatorioToque(d, data, autor) {
     const ecc = l.ecc ? `Escore ${l.ecc}` : "Sem escore";
     const prenhas = [], vazias = [];
     if (r.modo === "individual") {
-      l.animais.forEach((a) => {
+      doProtocolo(l).forEach((a) => {
         if (a.s !== "prenha" && a.s !== "vazia") return;
         const p = a.s === "prenha" ? 1 : 0;
         (p ? prenhas : vazias).push(a.n);
@@ -390,8 +423,9 @@ function montarRelatorioToque(d, data, autor) {
       id: l.id, codigo: l.codigo, fazenda: nomeFaz(l.fazendaId), categoria: cat, pasto: l.pasto || "",
       ecc: l.ecc || "", touro: l.touro || "", ia, diasGestacao: ia ? entreDias(ia, data) : null,
       animais: cab(l), tocadas: r.avaliadas, prenhas: r.prenhas, vazias: r.vazias,
-      semResultado: r.modo === "individual" ? l.animais.filter((a) => !a.s).length : Math.max(0, cab(l) - r.avaliadas),
+      semResultado: r.modo === "individual" ? doProtocolo(l).filter((a) => !a.s).length : Math.max(0, cab(l) - r.avaliadas),
       taxa: taxa(r.prenhas, r.avaliadas), listaPrenhas: prenhas, listaVazias: vazias, modo: r.modo,
+      prenhasNoLote: qtdGrupo(l, "prenha"), refugo: qtdGrupo(l, "refugo"), totalLote: totalLote(l),
       horario: m && m.inicio && m.fim ? `${m.inicio} às ${m.fim}` : "",
     };
   });
@@ -1100,8 +1134,9 @@ function Inicio({ d, faz, agenda, aba, setAba, salvar }) {
           <Icone n="seta" t={18} />
         </div>
         <p className="meta">
-          {faz(l.fazendaId).nome} · <strong>{l.pasto || "sem local"}</strong> · {cab(l)} {catDe(l) === "novilha" ? "novilhas" : "vacas"}
+          {faz(l.fazendaId).nome} · <strong>{l.pasto || "sem local"}</strong>
         </p>
+        <ContagemLote l={l} />
         {l.apartadoEm && <p className="meta">Apartado em {longo(l.apartadoEm)}{(l.apartadoPara || []).length ? ` para ${l.apartadoPara.join(" e ")}` : ""}</p>}
         {!prox && !l.apartadoEm && r.avaliadas > 0 && <p className="meta alerta-texto">Toque feito, falta apartar prenhas e vazias</p>}
         {vizinhos(l).length > 0 && <p className="meta alerta-texto">No mesmo local que {vizinhos(l).join(", ")}</p>}
@@ -1292,6 +1327,7 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
   const [pasto, setPasto] = useState("");
   const [dataMov, setDataMov] = useState(hojeISO());
   const [add, setAdd] = useState("");
+  const [grupoAdd, setGrupoAdd] = useState("protocolo");
   const [sel, setSel] = useState(null);
   const [alvo, setAlvo] = useState("");
   const [touro, setTouro] = useState(lote.touro || "");
@@ -1318,7 +1354,8 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
     mudar((l) => ({
       ...l,
       touro: touro.trim(),
-      animais: l.animais.map((a) => ({ ...a, dataIA: a.dataIA || data, touro: a.touro || touro.trim() })),
+      /* só quem é do protocolo recebe inseminação; prenhas e refugo do lote ficam como estão */
+      animais: l.animais.map((a) => (grupoDe(a) === "protocolo" ? { ...a, dataIA: a.dataIA || data, touro: a.touro || touro.trim() } : a)),
       datas: { ...l.datas, iatf: { ...l.datas.iatf, feito: l.datas.iatf.feito || data } },
     }));
   };
@@ -1344,19 +1381,28 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
     setPasto("");
   };
 
+  const campoSemNumero = { protocolo: "cabecas", prenha: "cabecasPrenhas", refugo: "cabecasRefugo" };
   const incluir = () => {
     const novos = add.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
     if (!novos.length) return;
+    const campo = campoSemNumero[grupoAdd];
     mudar((l) => {
       const tem = new Set(l.animais.map((a) => a.n));
       const entram = novos.filter((n) => !tem.has(n));
       return {
         ...l,
-        animais: [...l.animais, ...entram.map((n) => ({ n, s: "", entrou: hojeISO() }))],
-        cabecas: Math.max(0, (Number(l.cabecas) || 0) - entram.length),
+        animais: [...l.animais, ...entram.map((n) => ({ n, s: "", entrou: hojeISO(), ...(grupoAdd !== "protocolo" ? { grupo: grupoAdd } : {}) }))],
+        [campo]: Math.max(0, (Number(l[campo]) || 0) - entram.length),
       };
     });
     setAdd("");
+  };
+  const mudarGrupo = (n, g) =>
+    mudar((l) => ({ ...l, animais: l.animais.map((a) => (a.n === n ? (g === "protocolo" ? (({ grupo, ...r }) => r)(a) : { ...a, grupo: g, s: a.s === "fora" ? "fora" : "" }) : a)) }));
+  const mudarSemNumero = (g, v) => {
+    const campo = campoSemNumero[g];
+    const n = Math.max(0, Number(v) || 0);
+    if (n !== (Number(lote[campo]) || 0)) mudar((l) => ({ ...l, [campo]: n }));
   };
 
   const res = resultado(lote);
@@ -1400,10 +1446,11 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
             )}
           </div>
           <p className="sub">
-            {faz(lote.fazendaId).nome} · {lote.pasto || "sem local"} · {cab(lote)} animais
+            {faz(lote.fazendaId).nome} · {lote.pasto || "sem local"}
             {lote.criadoEm && ` · criado em ${longo(lote.criadoEm)}`}
             {semNumeros(lote) && <span className="alerta-texto"> · faltam {lote.cabecas} números</span>}
           </p>
+          <ContagemLote l={lote} grande />
           {lote.apartadoEm && (
             <p className="sub">Apartado em {longo(lote.apartadoEm)}{(lote.apartadoPara || []).length ? ` para ${lote.apartadoPara.join(" e ")}` : ""}.</p>
           )}
@@ -1563,10 +1610,10 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
           </>}
 
           <section className="cartao">
-            <h2>Animais <span className="contador">{lote.animais.length}</span></h2>
+            <h2>Animais <span className="contador">{totalLote(lote)} no lote</span></h2>
             {(semNumeros(lote) || lote.animais.length === 0) && (
               <div className="campo">
-                <label htmlFor="cabecas">Cabeças sem número lançado</label>
+                <label htmlFor="cabecas">Cabeças para protocolar sem número lançado</label>
                 <input id="cabecas" inputMode="numeric" value={cabecas} placeholder="ex.: 50"
                   onChange={(e) => setCabecas(e.target.value)}
                   onBlur={() => {
@@ -1588,26 +1635,54 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
                 </p>
               );
             })}
+            {!prenhasLote && (
+              <div className="campo" style={{ marginBottom: 8 }}>
+                <label>Incluir em</label>
+                <Abas itens={GRUPOS.map((g) => ({ id: g.k, nome: g.curto }))} valor={grupoAdd} mudar={setGrupoAdd} />
+              </div>
+            )}
             <div className="linha-form">
               <div className="campo cresce">
-                <label htmlFor="incluir">Incluir números</label>
+                <label htmlFor="incluir">Números {prenhasLote ? "" : `(${grupoInfo(grupoAdd).nome.toLowerCase()})`}</label>
                 <input id="incluir" value={add} onChange={(e) => setAdd(e.target.value)} placeholder="112 118 240"
                   onKeyDown={(e) => e.key === "Enter" && incluir()} />
               </div>
               <button type="button" onClick={incluir}>Incluir</button>
             </div>
-            <div className="animais">
-              {lote.animais.map((a) => (
-                <button type="button" key={a.n} className={"animal " + a.s + (sel === a.n ? " sel" : "")}
-                  onClick={() => setSel(sel === a.n ? null : a.n)}>
-                  {a.n}
-                </button>
-              ))}
-            </div>
+            {(prenhasLote ? GRUPOS.slice(0, 1) : GRUPOS).map((g) => {
+              const lista = lote.animais.filter((a) => grupoDe(a) === g.k);
+              const sn = semNumeroDo(lote, g.k);
+              if (g.k !== "protocolo" && !lista.length && !sn) return null;
+              return (
+                <div className={"grupo-animais g-" + g.k} key={g.k}>
+                  <div className="grupo-animais-topo">
+                    <b>{prenhasLote ? "Prenhas" : g.nome}</b>
+                    <span className="contador">{qtdGrupo(lote, g.k)}</span>
+                    {g.k !== "protocolo" && <span className="grupo-animais-dica">{g.acao}</span>}
+                    {g.k !== "protocolo" && (
+                      <label className="grupo-sem-numero">
+                        sem número
+                        <input inputMode="numeric" defaultValue={sn || ""} aria-label={`${g.nome} sem número`} placeholder="0"
+                          onBlur={(e) => mudarSemNumero(g.k, e.target.value)} />
+                      </label>
+                    )}
+                  </div>
+                  <div className="animais">
+                    {lista.map((a) => (
+                      <button type="button" key={a.n} className={"animal " + (g.k === "protocolo" ? a.s : "grupo-" + g.k + (a.s === "fora" ? " fora" : "")) + (sel === a.n ? " sel" : "")}
+                        onClick={() => setSel(sel === a.n ? null : a.n)}>
+                        {a.n}
+                      </button>
+                    ))}
+                    {!lista.length && <span className="vazio">Nenhum número lançado.</span>}
+                  </div>
+                </div>
+              );
+            })}
             {lote.animais.length > 0 && (
               <p className="legenda">
                 <span className="ponto prenha" /> prenha <span className="ponto vazia" /> vazia <span className="ponto fora" /> fora do lote
-                <span className="legenda-dica">· toque no número para ver a ficha</span>
+                <span className="legenda-dica">· toque no número para ver a ficha e trocar de grupo</span>
               </p>
             )}
 
@@ -1624,9 +1699,18 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
                   <p key={i} className="hist ficha-linha"><LinhaFicha h={h} cfg={d.cfg} /></p>
                 ))}
                 <ObsAnimal key={"o" + sel} lote={lote} numero={sel} mudar={mudar} />
+                {!prenhasLote && (
+                  <div className="campo" style={{ margin: "10px 0" }}>
+                    <label>Grupo no lote</label>
+                    <Abas itens={GRUPOS.map((g) => ({ id: g.k, nome: g.curto }))}
+                      valor={grupoDe(lote.animais.find((a) => a.n === sel))} mudar={(g) => mudarGrupo(sel, g)} />
+                  </div>
+                )}
                 <div className="botoes">
-                  <button type="button" className="mini bom" onClick={() => resultadoAnimal(sel, "prenha")}>Prenha</button>
-                  <button type="button" className="mini ruim" onClick={() => resultadoAnimal(sel, "vazia")}>Vazia</button>
+                  {grupoDe(lote.animais.find((a) => a.n === sel)) === "protocolo" && <>
+                    <button type="button" className="mini bom" onClick={() => resultadoAnimal(sel, "prenha")}>Prenha</button>
+                    <button type="button" className="mini ruim" onClick={() => resultadoAnimal(sel, "vazia")}>Vazia</button>
+                  </>}
                   <button type="button" className="fantasma mini" onClick={() => resultadoAnimal(sel, "fora")}>Fora do lote</button>
                   <button type="button" className="fantasma mini perigo"
                     onClick={() => { mudar((l) => ({ ...l, animais: l.animais.filter((a) => a.n !== sel) })); setSel(null); }}>
@@ -1904,6 +1988,24 @@ function CartaoPrenhas({ l, d, faz, marcado, marcar }) {
   );
 }
 
+/* quantas para protocolar, em destaque, e o total do lote com prenhas e refugo */
+function ContagemLote({ l, grande }) {
+  const p = cab(l), pr = qtdGrupo(l, "prenha"), rf = qtdGrupo(l, "refugo"), tot = totalLote(l);
+  const cat = catDe(l) === "novilha" ? "novilhas" : "vacas";
+  return (
+    <div className={"contagem" + (grande ? " grande" : "")}>
+      <span className="contagem-prot"><b>{p}</b> {ehPrenhas(l) ? "prenhas" : `${cat} para protocolar`}</span>
+      {(pr > 0 || rf > 0) && (
+        <span className="contagem-total">
+          <b>{tot}</b> no lote
+          {pr > 0 && <span className="contagem-g prenha">{pr} prenhas</span>}
+          {rf > 0 && <span className="contagem-g refugo">{rf} refugo</span>}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /* troca o número (brinco) de uma vaca que já está no sistema */
 function TrocaNumero({ d, loteId, numero, trocar, depois }) {
   const [novo, setNovo] = useState("");
@@ -2054,17 +2156,26 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
 
   const loteDe = (n) => lotes.find((l) => l.animais.some((a) => a.n === n)) || null;
   const animalDe = (n) => { const l = loteDe(n); return l ? l.animais.find((a) => a.n === n) : null; };
-  const nomes = lotes.flatMap((l) => l.animais.filter((a) => a.s !== "fora").map((a) => a.n));
+  /* números esperados de cada grupo; só o protocolo é trabalhado */
+  const nomesDo = (g) => lotes.flatMap((l) => l.animais.filter((a) => a.s !== "fora" && (soPrenhas ? g === "protocolo" : grupoDe(a) === g)).map((a) => a.n));
+  const nomes = nomesDo("protocolo");
+  const nomesPrenha = soPrenhas ? [] : nomesDo("prenha");
+  const nomesRefugo = soPrenhas ? [] : nomesDo("refugo");
+  const temOutros = nomesPrenha.length + nomesRefugo.length > 0;
+  const grupoAnimal = (n) => (soPrenhas ? "protocolo" : grupoDe(animalDe(n)));
   const passou = lidos.filter((x) => x.tipo === "ok" || x.tipo === "incluida");
   const okN = passou.map((x) => x.n);
+  const passouProt = passou.filter((x) => nomes.includes(x.n));
   const estranhas = lidos.filter((x) => x.tipo === "estranha");
   const faltam = nomes.filter((n) => !okN.includes(n));
+  const faltamPrenha = nomesPrenha.filter((n) => !okN.includes(n));
+  const faltamRefugo = nomesRefugo.filter((n) => !okN.includes(n));
   const etapaAtual = etapasCurral.find((e) => e.k === etapa) || etapasCurral[0];
   const corEtapa = etapaAtual.cor;
   const nomeEtapa = soPrenhas ? "da conferência" : DA_ETAPA[etapa];
 
-  /* placar do toque, conforme os animais vão passando */
-  const sit = passou.map((x) => { const a = animalDe(x.n); return a ? a.s || "" : ""; });
+  /* placar do toque, só com quem é do protocolo */
+  const sit = passouProt.map((x) => { const a = animalDe(x.n); return a ? a.s || "" : ""; });
   const pr = sit.filter((s) => s === "prenha").length;
   const vz = sit.filter((s) => s === "vazia").length;
   const semRes = sit.length - pr - vz;
@@ -2096,14 +2207,14 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
     const hist = ficha(n, d);
     const vaziasAntes = hist.filter((h) => !h.prenhas && h.s === "vazia" && (!l || h.lote.id !== l.id)).length;
     const ia = a ? a.dataIA || (l && !ehPrenhas(l) ? l.datas.iatf.feito : null) : null;
-    return { l, a, ia, dias: ia ? entreDias(ia, hojeISO()) : null, vaziasAntes, passagens: hist.length };
+    return { l, a, ia, dias: ia ? entreDias(ia, hojeISO()) : null, vaziasAntes, passagens: hist.length, grupo: a ? grupoAnimal(n) : null };
   };
 
   /* acha o número digitado, mesmo com zero na frente ou letra minúscula */
   const resolver = (bruto) => {
     if (loteDe(bruto)) return bruto;
     const alvo = normalizarN(bruto);
-    return nomes.find((x) => normalizarN(x) === alvo) || bruto;
+    return [...nomes, ...nomesPrenha, ...nomesRefugo].find((x) => normalizarN(x) === alvo) || bruto;
   };
 
   /* passa um animal; devolve o que aconteceu para quem chamou decidir o resto */
@@ -2127,13 +2238,20 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
       const antes = l.animais.find((a) => a.n === n);
       setLidos([{ n, tipo: "ok", loteId: l.id, antes, hora: new Date().toISOString() }, ...lidos]);
       setAcoes([...acoes, { tipo: "passou", n }]);
-      let msg = `confere, é do ${l.codigo}`;
+      const g = grupoAnimal(n);
+      /* prenha ou refugo do lote: só confere, ninguém mexe */
+      if (g !== "protocolo") {
+        const r = { n, tipo: "ok", grupo: g, msg: `${g === "prenha" ? "já está prenha" : "é refugo"}, não mexer${varios ? ` · ${l.codigo}` : ""}`, corrigido: n !== bruto ? bruto : null };
+        setUltimo(r);
+        return r;
+      }
+      let msg = `do protocolo, fazer${varios ? ` · ${l.codigo}` : ""}`;
       if (etapa === "iatf") {
         const t = touro.trim() || l.touro || "";
         mudarAnimal(l.id, n, (a) => ({ ...a, dataIA: hojeISO(), touro: t, ...(inseminador.trim() ? { inseminador: inseminador.trim() } : {}) }));
         msg = t ? `inseminada com ${t}` : msg;
       }
-      const r = { n, tipo: "ok", msg, corrigido: n !== bruto ? bruto : null };
+      const r = { n, tipo: "ok", grupo: "protocolo", msg, corrigido: n !== bruto ? bruto : null };
       setUltimo(r);
       return r;
     }
@@ -2149,7 +2267,7 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
 
   const darResultado = (n, s) => {
     const l = loteDe(n);
-    if (!l) return;
+    if (!l || grupoAnimal(n) !== "protocolo") return;
     mudarAnimal(l.id, n, (a) => ({ ...a, s }));
     sinal(s);
     if (ultimo && ultimo.n === n) setUltimo({ ...ultimo, resultado: s });
@@ -2159,7 +2277,9 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
   const passarComResultado = (s, entrada) => {
     const r = passar(entrada);
     if (!r) return;
-    if (r.tipo === "ok") {
+    if (r.tipo === "ok" && r.grupo !== "protocolo") {
+      sinal("ok"); /* prenha ou refugo do lote: o resultado do toque não vale para ela */
+    } else if (r.tipo === "ok") {
       const l = loteDe(r.n);
       mudarAnimal(l.id, r.n, (a) => ({ ...a, s }));
       sinal(s);
@@ -2255,10 +2375,18 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
     mudarLotes((l) => {
       if (!loteIds.includes(l.id)) return l;
       const animais = fora ? l.animais.map((a) => (fora.has(a.n) ? { ...a, s: "fora" } : a)) : l.animais;
-      const nomesL = l.animais.filter((a) => a.s !== "fora").map((a) => a.n);
+      /* a conferência conta o protocolo; prenhas e refugo do lote ficam registrados à parte */
+      const doG = (g) => l.animais.filter((a) => a.s !== "fora" && (ehPrenhas(l) ? g === "protocolo" : grupoDe(a) === g)).map((a) => a.n);
+      const nomesL = doG("protocolo");
       const presentes = okN.filter((n) => nomesL.includes(n));
+      const outros = {};
+      ["prenha", "refugo"].forEach((g) => {
+        const ns = doG(g);
+        if (ns.length) outros[g] = { presentes: ns.filter((n) => okN.includes(n)).length, total: ns.length };
+      });
       const registro = {
         data: hoje, presentes, ausentes: nomesL.filter((n) => !presentes.includes(n)), total: nomesL.length,
+        ...(Object.keys(outros).length ? { outros } : {}),
         junto: varios ? lotes.map((x) => x.codigo) : undefined,
         inicio: inicio || undefined, fim: new Date().toISOString(),
       };
@@ -2282,9 +2410,9 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
   const pct = nomes.length ? Math.round((okN.filter((n) => nomes.includes(n)).length / nomes.length) * 100) : 0;
   const chipSit = (s) => (s === "prenha" ? "prenha" : s === "vazia" ? "vazia" : s === "fora" ? "fora" : "");
 
-  /* sugestões enquanto digita: números do lote que ainda não passaram */
+  /* sugestões enquanto digita: números do lote que ainda não passaram, de qualquer grupo */
   const sugestoes = txt.trim()
-    ? faltam.filter((n) => normalizarN(n).includes(normalizarN(txt)) && n !== txt).slice(0, 8)
+    ? [...faltam, ...faltamPrenha, ...faltamRefugo].filter((n) => normalizarN(n).includes(normalizarN(txt)) && n !== txt).slice(0, 8)
     : [];
 
   const renomearNaLista = (de, para) => {
@@ -2322,8 +2450,10 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
         </div>
         <div className="c2-progresso" aria-hidden="true"><span style={{ width: pct + "%" }} /></div>
         <div className="c2-contas" aria-live="polite">
-          <span><b>{passou.length}</b> de {nomes.length}</span>
+          <span>{temOutros ? "protocolo " : ""}<b>{passouProt.length}</b> de {nomes.length}</span>
           <span className={faltam.length ? "" : "bom-texto"}>faltam <b>{faltam.length}</b></span>
+          {nomesPrenha.length > 0 && <span className="c2-g-prenha">prenhas <b>{nomesPrenha.length - faltamPrenha.length}</b>/{nomesPrenha.length}</span>}
+          {nomesRefugo.length > 0 && <span className="c2-g-refugo">refugo <b>{nomesRefugo.length - faltamRefugo.length}</b>/{nomesRefugo.length}</span>}
           {estranhas.length > 0 && <span className="ruim-texto">de fora <b>{estranhas.length}</b></span>}
           {inicio && <span className="c2-tempo">{fmtMin(minutosPassados)}{porHora ? ` · ${porHora}/h` : ""}{faltaMin ? ` · falta ~${fmtMin(faltaMin)}` : ""}</span>}
         </div>
@@ -2395,11 +2525,13 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
           )}
 
           {ultimo && (
-            <div className={"c2-ultimo " + ultimo.tipo + (ultimo.resultado ? " r-" + ultimo.resultado : "")} aria-live="polite">
+            <div className={"c2-ultimo " + ultimo.tipo + (ultimo.resultado ? " r-" + ultimo.resultado : "") + (ultimo.grupo && ultimo.grupo !== "protocolo" ? " g-" + ultimo.grupo : "")} aria-live="polite">
               <div className="c2-ultimo-topo">
                 <button type="button" className="c2-ultimo-n" onClick={() => animalDe(ultimo.n) && setFichaN(ultimo.n)}>{ultimo.n}</button>
                 <div className="c2-ultimo-txt">
-                  <b>{ultimo.resultado ? (ultimo.resultado === "prenha" ? "PRENHA" : "VAZIA") : ultimo.tipo === "estranha" ? "DE FORA" : ultimo.tipo === "repetida" ? "REPETIDA" : "CONFERE"}</b>
+                  <b>{ultimo.grupo === "prenha" ? "PRENHA DO LOTE" : ultimo.grupo === "refugo" ? "REFUGO"
+                    : ultimo.resultado ? (ultimo.resultado === "prenha" ? "PRENHA" : "VAZIA")
+                    : ultimo.tipo === "estranha" ? "DE FORA" : ultimo.tipo === "repetida" ? "REPETIDA" : temOutros ? "PROTOCOLO" : "CONFERE"}</b>
                   <span>{ultimo.msg}{ultimo.corrigido ? ` (digitado ${ultimo.corrigido})` : ""}</span>
                 </div>
               </div>
@@ -2447,7 +2579,7 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
 
               {ultimo.tipo === "ok" && (
                 <div className="c2-ultimo-acoes">
-                  {etapa === "dg" && (
+                  {etapa === "dg" && ultimo.grupo === "protocolo" && (
                     <div className="botoes-grandes">
                       <button type="button" className={"claro texto-bom" + (ultimo.resultado === "prenha" ? " sugerido" : "")} onClick={() => darResultado(ultimo.n, "prenha")}>{ultimo.resultado === "prenha" ? "✓ " : ""}Prenha</button>
                       <button type="button" className={"ruim borda-clara" + (ultimo.resultado === "vazia" ? " sugerido" : "")} onClick={() => darResultado(ultimo.n, "vazia")}>{ultimo.resultado === "vazia" ? "✓ " : ""}Vazia</button>
@@ -2520,15 +2652,49 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
           <div className="c2-abas">
             {[
               { id: "passaram", nome: "Passaram", n: lidos.length },
-              { id: "faltam", nome: "Faltam", n: faltam.length },
+              { id: "faltam", nome: temOutros ? "Protocolo" : "Faltam", n: temOutros ? `${nomes.length - faltam.length}/${nomes.length}` : faltam.length },
+              ...(nomesPrenha.length ? [{ id: "g-prenha", nome: "Prenhas", n: `${nomesPrenha.length - faltamPrenha.length}/${nomesPrenha.length}`, cls: "c2-g-prenha" }] : []),
+              ...(nomesRefugo.length ? [{ id: "g-refugo", nome: "Refugo", n: `${nomesRefugo.length - faltamRefugo.length}/${nomesRefugo.length}`, cls: "c2-g-refugo" }] : []),
               { id: "fora", nome: "De fora", n: estranhas.length },
               { id: "tiradas", nome: "Tiradas", n: tirados.length },
             ].map((x) => (
-              <button type="button" key={x.id} className={"c2-aba" + (aba === x.id ? " on" : "")} onClick={() => { setAba(x.id); setAcaoN(null); }}>
+              <button type="button" key={x.id} className={"c2-aba" + (aba === x.id ? " on" : "") + (x.cls ? " " + x.cls : "")} onClick={() => { setAba(x.id); setAcaoN(null); }}>
                 {x.nome} <span>{x.n}</span>
               </button>
             ))}
           </div>
+
+          {(aba === "g-prenha" || aba === "g-refugo") && (() => {
+            const g = aba === "g-prenha" ? "prenha" : "refugo";
+            const todos = g === "prenha" ? nomesPrenha : nomesRefugo;
+            const falta = g === "prenha" ? faltamPrenha : faltamRefugo;
+            return (
+              <div className="c2-lista">
+                <p className="aviso" style={{ marginTop: 4 }}>
+                  {g === "prenha" ? "Já estão prenhas e só estão no lote: não recebem protocolo nem resultado de toque." : "Refugo que está no lote: não recebe protocolo nem resultado de toque."}
+                  {" "}{todos.length - falta.length} de {todos.length} passaram.
+                </p>
+                {acaoN && todos.includes(acaoN) && (
+                  <div className="c2-acao-n">
+                    <b>{acaoN}</b> <span>{grupoInfo(g).uma}</span>
+                    <div className="botoes">
+                      {falta.includes(acaoN) && <button type="button" className="mini" onClick={() => { passar(acaoN); sinal("ok"); }}>Passar agora</button>}
+                      <button type="button" className="fantasma mini" onClick={() => setFichaN(acaoN)}>Ficha</button>
+                      <button type="button" className="fantasma mini" onClick={() => { const l = loteDe(acaoN); mudarAnimal(l.id, acaoN, (a) => (({ grupo, ...r }) => r)(a)); setAcaoN(null); }}>Mudar para o protocolo</button>
+                      <button type="button" className="fantasma mini" onClick={() => setAcaoN(null)}>×</button>
+                    </div>
+                  </div>
+                )}
+                <div className="animais">
+                  {todos.filter(filtroBusca).map((n) => (
+                    <button type="button" key={n} className={"animal grupo-" + g + (okN.includes(n) ? " passou" : "") + (acaoN === n ? " sel" : "")} onClick={() => setAcaoN(acaoN === n ? null : n)}>
+                      {okN.includes(n) ? "✓ " : ""}{n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
           {(aba === "passaram" || aba === "faltam") && (lidos.length > 8 || faltam.length > 8) && (
             <input className="c2-busca" type="search" inputMode="text" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="procurar número na lista" aria-label="Procurar número na lista" />
           )}
@@ -2540,15 +2706,18 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
                 const a = animalDe(x.n);
                 const l = x.loteId ? lotes.find((y) => y.id === x.loteId) : null;
                 const s = a ? a.s || "" : "";
+                const g = a ? grupoAnimal(x.n) : "protocolo";
                 return (
                   <div className={"c2-linha" + (x.tipo === "estranha" ? " de-fora" : "")} key={x.n}>
-                    <button type="button" className={"animal " + chipSit(s)} onClick={() => (a ? setFichaN(x.n) : setUltimo({ n: x.n, tipo: "estranha", msg: "não é deste lote" }))}>{x.n}</button>
+                    <button type="button" className={"animal " + (g === "protocolo" ? chipSit(s) : "grupo-" + g)} onClick={() => (a ? setFichaN(x.n) : setUltimo({ n: x.n, tipo: "estranha", msg: "não é deste lote" }))}>{x.n}</button>
                     <span className="c2-linha-info">
                       {x.tipo === "estranha" ? "de fora, não incluída"
-                        : [varios && l ? l.codigo : "", x.tipo === "incluida" ? "incluída agora" : "", etapa === "dg" ? SITUACAO[s] : etapa === "iatf" && a && a.touro ? a.touro : "conferida", x.hora ? x.hora.slice(11, 16) : ""].filter(Boolean).join(" · ")}
+                        : [varios && l ? l.codigo : "", x.tipo === "incluida" ? "incluída agora" : "",
+                          g !== "protocolo" ? `${grupoInfo(g).uma}, não mexer` : etapa === "dg" ? SITUACAO[s] : etapa === "iatf" && a && a.touro ? a.touro : "conferida",
+                          x.hora ? x.hora.slice(11, 16) : ""].filter(Boolean).join(" · ")}
                       {a && a.obs ? <span className="passou-obs"> · {a.obs}</span> : null}
                     </span>
-                    {etapa === "dg" && a && (
+                    {etapa === "dg" && a && g === "protocolo" && (
                       <span className="pv">
                         <button type="button" className={"mini" + (s === "prenha" ? " bom" : " fantasma")} aria-label={`${x.n} prenha`} onClick={() => darResultado(x.n, "prenha")}>P</button>
                         <button type="button" className={"mini" + (s === "vazia" ? " ruim" : " fantasma")} aria-label={`${x.n} vazia`} onClick={() => darResultado(x.n, "vazia")}>V</button>
@@ -2563,31 +2732,37 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
 
           {aba === "faltam" && (
             <div className="c2-lista">
-              {faltam.length === 0 && <p className="vazio bom-texto">Todos passaram.</p>}
-              {acaoN && (
+              {faltam.length === 0 && <p className="vazio bom-texto">Todos do protocolo passaram.</p>}
+              {acaoN && nomes.includes(acaoN) && (
                 <div className="c2-acao-n">
-                  <b>{acaoN}</b> <span>{(loteDe(acaoN) || {}).codigo}</span>
+                  <b>{acaoN}</b> <span>{(loteDe(acaoN) || {}).codigo}{okN.includes(acaoN) ? " · já passou" : ""}</span>
                   <div className="botoes">
-                    {etapa === "dg" ? (
+                    {!okN.includes(acaoN) && (etapa === "dg" ? (
                       <>
                         <button type="button" className="mini bom" onClick={() => passarComResultado("prenha", acaoN)}>Passar prenha</button>
                         <button type="button" className="mini ruim" onClick={() => passarComResultado("vazia", acaoN)}>Passar vazia</button>
                       </>
                     ) : (
                       <button type="button" className="mini" onClick={() => { passar(acaoN); sinal("ok"); }}>Passar agora</button>
-                    )}
+                    ))}
                     <button type="button" className="fantasma mini" onClick={() => setFichaN(acaoN)}>Ficha</button>
-                    <button type="button" className="fantasma mini perigo" onClick={() => tirar(acaoN)}>Tirar do lote</button>
+                    {!soPrenhas && <>
+                      <button type="button" className="fantasma mini" onClick={() => { const l = loteDe(acaoN); mudarAnimal(l.id, acaoN, (a) => ({ ...a, grupo: "prenha" })); setAcaoN(null); }}>É prenha do lote</button>
+                      <button type="button" className="fantasma mini" onClick={() => { const l = loteDe(acaoN); mudarAnimal(l.id, acaoN, (a) => ({ ...a, grupo: "refugo" })); setAcaoN(null); }}>É refugo</button>
+                    </>}
+                    {!okN.includes(acaoN) && <button type="button" className="fantasma mini perigo" onClick={() => tirar(acaoN)}>Tirar do lote</button>}
                     <button type="button" className="fantasma mini" onClick={() => setAcaoN(null)}>×</button>
                   </div>
                 </div>
               )}
               <div className="animais">
-                {faltam.filter(filtroBusca).map((n) => (
-                  <button type="button" key={n} className={"animal" + (acaoN === n ? " sel" : "")} onClick={() => setAcaoN(acaoN === n ? null : n)}>{n}</button>
+                {(temOutros ? nomes : faltam).filter(filtroBusca).map((n) => (
+                  <button type="button" key={n} className={"animal" + (okN.includes(n) ? " passou" : "") + (acaoN === n ? " sel" : "")} onClick={() => setAcaoN(acaoN === n ? null : n)}>
+                    {okN.includes(n) ? "✓ " : ""}{n}
+                  </button>
                 ))}
               </div>
-              {faltam.length > 0 && <p className="aviso">Toque no número para passar, ver a ficha ou tirar do lote.</p>}
+              {faltam.length > 0 && <p className="aviso">Toque no número para passar, ver a ficha, trocar de grupo ou tirar do lote.</p>}
             </div>
           )}
 
@@ -2667,7 +2842,14 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
                 {info.a && info.a.inseminador && <span>{info.a.inseminador}</span>}
                 {info.vaziasAntes > 0 && <span className="alerta">já deu vazia {info.vaziasAntes}x</span>}
               </div>
-              {info.l && etapa === "dg" && (
+              {info.l && !soPrenhas && (
+                <div className="campo" style={{ margin: "10px 0 0" }}>
+                  <label>Grupo no lote</label>
+                  <Abas itens={GRUPOS.map((g) => ({ id: g.k, nome: g.curto }))} valor={info.grupo}
+                    mudar={(g) => mudarAnimal(info.l.id, fichaN, (a) => (g === "protocolo" ? (({ grupo, ...r }) => r)(a) : { ...a, grupo: g }))} />
+                </div>
+              )}
+              {info.l && etapa === "dg" && info.grupo === "protocolo" && (
                 <div className="botoes" style={{ marginTop: 10 }}>
                   <button type="button" className={"mini" + (info.a && info.a.s === "prenha" ? " bom" : " fantasma")} onClick={() => darResultado(fichaN, "prenha")}>Prenha</button>
                   <button type="button" className={"mini" + (info.a && info.a.s === "vazia" ? " ruim" : " fantasma")} onClick={() => darResultado(fichaN, "vazia")}>Vazia</button>
@@ -2705,17 +2887,19 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
             <h3>Encerrar a conferência</h3>
             <p className="sub" style={{ marginTop: 2 }}>{lotes.map((l) => l.codigo).join(" + ")} · {etapaAtual.nome}</p>
             <div className="c2-resumo-nums">
-              <div><b>{passou.length}</b><span>conferidas de {nomes.length}</span></div>
+              <div><b>{passouProt.length}</b><span>{temOutros ? "do protocolo" : "conferidas"} de {nomes.length}</span></div>
               <div className={faltam.length ? "ruim" : "bom"}><b>{faltam.length}</b><span>faltaram</span></div>
+              {nomesPrenha.length > 0 && <div><b>{nomesPrenha.length - faltamPrenha.length}<small>/{nomesPrenha.length}</small></b><span>prenhas do lote passaram</span></div>}
+              {nomesRefugo.length > 0 && <div><b>{nomesRefugo.length - faltamRefugo.length}<small>/{nomesRefugo.length}</small></b><span>refugo passou</span></div>}
               {etapa === "dg" && <div className="bom"><b>{pctTxt(txDg)}</b><span>{pr} prenhas · {vz} vazias</span></div>}
               {inicio && <div><b>{fmtMin(minutosPassados)}</b><span>{porHora ? `${porHora} por hora` : "de manejo"}</span></div>}
             </div>
             {varios && (
               <div className="c2-resumo-lotes">
                 {lotes.map((l) => {
-                  const ns = l.animais.filter((a) => a.s !== "fora").map((a) => a.n);
+                  const ns = doProtocolo(l).filter((a) => a.s !== "fora").map((a) => a.n);
                   const ok = ns.filter((n) => okN.includes(n)).length;
-                  return <p key={l.id} className="hist"><b>{l.codigo}</b>: {ok} de {ns.length} conferidas</p>;
+                  return <p key={l.id} className="hist"><b>{l.codigo}</b>: {ok} de {ns.length} do protocolo conferidas</p>;
                 })}
               </div>
             )}
@@ -2754,139 +2938,244 @@ function NovoLote({ d, herdar, projecao, criar }) {
   const [modo, setModo] = useState(herdar || pj ? "depois" : "ja");
   const [cod, setCod] = useState(null);
   const [ecc, setEcc] = useState("");
-  const [porNum, setPorNum] = useState(!pj);
   const [categoria, setCategoria] = useState(herdar ? catDe(herdar) : pj ? pj.categoria : "vaca");
   const [obs, setObs] = useState(herdar ? `Vazias do ${herdar.codigo}` : pj ? pj.descricao : "");
-  const [cabecas, setCabecas] = useState(pj ? String(pj.qtd) : "");
   const [data, setData] = useState(pj && pj.data >= hojeISO() ? pj.data : hojeISO());
   const [pasto, setPasto] = useState(pj ? pj.pasto || "" : "");
-  const [nums, setNums] = useState(
-    herdar ? herdar.animais.filter((a) => a.s === "vazia").map((a) => a.n).join(" ") : ""
-  );
+  /* os três grupos do lote: cada um por número ou só pela quantidade */
+  const [grupos, setGrupos] = useState({
+    protocolo: { porNum: !pj, nums: herdar ? doProtocolo(herdar).filter((a) => a.s === "vazia").map((a) => a.n).join(" ") : "", qtd: pj ? String(pj.qtd) : "" },
+    prenha: { porNum: true, nums: "", qtd: "" },
+    refugo: { porNum: true, nums: "", qtd: "" },
+  });
+  /* sempre a partir do valor mais novo, para colar rápido em dois quadros não apagar o primeiro */
+  const mudarG = (k, campo, v) => setGrupos((atual) => ({ ...atual, [k]: { ...atual[k], [campo]: v } }));
 
   const sugerido = sugerirCodigo(d, fazendaId, categoria);
   const codigo = (cod === null ? sugerido : cod).trim() || sugerido;
-  const lista = nums.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+  const listaDe = (k) => [...new Set(grupos[k].nums.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+  const listas = { protocolo: listaDe("protocolo"), prenha: listaDe("prenha"), refugo: listaDe("refugo") };
+  const qtd = (k) => (grupos[k].porNum ? listas[k].length : Math.max(0, parseInt(grupos[k].qtd, 10) || 0));
+  const total = qtd("protocolo") + qtd("prenha") + qtd("refugo");
+
+  /* o mesmo número não pode estar em dois grupos */
+  const vistos = {};
+  const repetidos = [];
+  GRUPOS.forEach((g) => {
+    if (!grupos[g.k].porNum) return;
+    listas[g.k].forEach((n) => { if (vistos[n] && !repetidos.includes(n)) repetidos.push(n); vistos[n] = g.k; });
+  });
+  const pode = qtd("protocolo") > 0 && !repetidos.length;
+
+  /* datas que o lote vai ter, para conferir antes de criar */
+  const p = modo === "sem" ? null : previsoes({
+    categoria, datas: { d0: { prev: data, feito: modo === "ja" ? data : null }, retirada: { feito: null }, iatf: { feito: null }, dg: { feito: null } },
+  }, d.cfg);
 
   const enviar = () => {
-    const jaFoi = modo === "ja";
+    if (!pode) return;
+    const hoje = hojeISO();
+    const animais = [];
+    GRUPOS.forEach((g) => {
+      if (!grupos[g.k].porNum) return;
+      listas[g.k].forEach((n) => animais.push({ n, s: "", entrou: hoje, ...(g.k !== "protocolo" ? { grupo: g.k } : {}) }));
+    });
     criar({
       id: String(Date.now()),
       fazendaId,
       codigo,
       pasto: pasto.trim(),
-      criadoEm: hojeISO(),
+      criadoEm: hoje,
       categoria,
       ecc: ecc || null,
-      animais: porNum ? [...new Set(lista)].map((n) => ({ n, s: "", entrou: hojeISO() })) : [],
-      cabecas: porNum ? null : Number(cabecas) || 0,
+      animais,
+      cabecas: grupos.protocolo.porNum ? null : qtd("protocolo"),
+      ...(!grupos.prenha.porNum && qtd("prenha") ? { cabecasPrenhas: qtd("prenha") } : {}),
+      ...(!grupos.refugo.porNum && qtd("refugo") ? { cabecasRefugo: qtd("refugo") } : {}),
       datas: {
-        d0: { prev: modo === "sem" ? null : data, feito: jaFoi ? data : null },
+        d0: { prev: modo === "sem" ? null : data, feito: modo === "ja" ? data : null },
         retirada: { feito: null }, iatf: { feito: null }, dg: { feito: null },
       },
-      movs: pasto.trim() ? [{ data: hojeISO(), pasto: pasto.trim() }] : [],
+      movs: pasto.trim() ? [{ data: hoje, pasto: pasto.trim() }] : [],
       obs: obs.trim(),
     });
   };
 
-  return (
-    <Pagina
-      titulo={codigo}
-      sub={herdar ? `Vazias do ${herdar.codigo}, juntadas para protocolar de novo`
-        : pj ? `Da projeção: ${pj.descricao || pj.qtd + " animais"}. Ao criar, ela sai da lista de projeções.` : "Lote novo"}
-      voltar={herdar ? { h: "#/lote/" + herdar.id, nome: herdar.codigo } : { h: "#/", nome: "Início" }}
-      estreita
-    >
-      <section className="cartao">
-        <div className="dupla">
-          <div className="campo">
-            <label htmlFor="fazenda">Fazenda</label>
-            <select id="fazenda" value={fazendaId} onChange={(e) => setFazendaId(e.target.value)}>
-              {d.fazendas.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
-            </select>
-          </div>
-          <div className="campo">
-            <label htmlFor="codigo">Nome do lote</label>
-            <input id="codigo" value={cod === null ? sugerido : cod} onChange={(e) => setCod(e.target.value)} />
-          </div>
-        </div>
+  const textoGrupo = {
+    protocolo: "Vacas que vão passar pelo protocolo de IATF. Só elas contam como protocoladas.",
+    prenha: "Já estão prenhas e só estão no lote, junto no pasto. Ninguém mexe nelas.",
+    refugo: "Vazias de descarte que estão no lote. Não recebem protocolo.",
+  };
 
-        <div className="campo">
-          <label>Categoria</label>
-          <Abas itens={CATEGORIAS.map((c) => ({ id: c.k, nome: c.nome }))} valor={categoria} mudar={setCategoria} />
-          <p className="aviso">
-            {CATEGORIAS.find((c) => c.k === categoria).nome}: retira D{proto(d.cfg, categoria).retirada}, insemina D
-            {proto(d.cfg, categoria).iatf}. O nome sai como {sugerido}.
+  return (
+    <div className="pagina novo-lote">
+      <a className="voltar" href={herdar ? "#/lote/" + herdar.id : "#/"}><Icone n="voltar" t={18} />{herdar ? herdar.codigo : "Início"}</a>
+      <div className="pagina-topo">
+        <div>
+          <p className="sobretitulo">Lote novo</p>
+          <h1>{codigo}</h1>
+          <p className="sub">
+            {herdar ? `Vazias do ${herdar.codigo}, juntadas para protocolar de novo.`
+              : pj ? `Da projeção: ${pj.descricao || pj.qtd + " animais"}. Ao criar, ela sai da lista de projeções.`
+                : "Separe quem vai ser protocolada, quem já está prenha e o refugo que fica no lote."}
           </p>
         </div>
-
-        <div className="campo">
-          <label>Escore de condição corporal do lote</label>
-          <div className="escores">
-            {ESCORES.map((v) => (
-              <button type="button" key={v} className={"escore" + (ecc === v ? " on" : "")} onClick={() => setEcc(ecc === v ? "" : v)}>{v}</button>
-            ))}
-          </div>
-          <p className="aviso">Opcional, mas é o que mais explica diferença de prenhez entre lotes.</p>
-        </div>
-
-        <div className="campo">
-          <label>Protocolo</label>
-          <Abas
-            itens={[{ id: "ja", nome: "Já protocolei" }, { id: "depois", nome: "Tenho data marcada" }, { id: "sem", nome: "Só formei o lote" }]}
-            valor={modo} mudar={setModo} />
-          {modo !== "sem" && (
-            <input type="date" aria-label="Data do protocolo" value={data} onChange={(e) => setData(e.target.value)} style={{ marginTop: 10 }} />
-          )}
-          {modo === "sem" && (
-            <p className="aviso">
-              O lote fica separado na lista, esperando protocolo. Quando você marcar a data, ele entra na agenda e
-              as outras etapas se organizam sozinhas.
-            </p>
-          )}
-        </div>
-
-        <div className="campo">
-          <label htmlFor="onde">Onde o lote está</label>
-          <input id="onde" value={pasto} onChange={(e) => setPasto(e.target.value)} placeholder="ex.: pasto 5 e 6, piquete 2" />
-        </div>
-
-        <div className="campo">
-          <label htmlFor="obs">Observação</label>
-          <textarea id="obs" rows={2} value={obs} onChange={(e) => setObs(e.target.value)}
-            placeholder="ex.: novilhas de primeira cria, gado do arrendamento" />
-        </div>
-
-        <div className="campo" style={{ marginBottom: 0 }}>
-          <label>Animais</label>
-          <Abas itens={[{ id: "num", nome: "Por número" }, { id: "qtd", nome: "Só a quantidade" }]}
-            valor={porNum ? "num" : "qtd"} mudar={(v) => setPorNum(v === "num")} />
-          {porNum ? (
-            <>
-              <textarea rows={5} aria-label="Números dos animais" value={nums} onChange={(e) => setNums(e.target.value)}
-                placeholder="112 118 240 305 ..." style={{ marginTop: 10 }} />
-              <p className="aviso">
-                <strong>{lista.length} animais.</strong> Pode colar separado por espaço, vírgula ou uma por linha. Repetidos entram uma vez só.
-              </p>
-            </>
-          ) : (
-            <>
-              <input inputMode="numeric" aria-label="Quantidade de cabeças" value={cabecas} onChange={(e) => setCabecas(e.target.value)}
-                placeholder="ex.: 50" style={{ marginTop: 10 }} />
-              <p className="aviso">
-                O lote roda normal só com a cabeçada. Os números você pode incluir depois, a qualquer momento, e aí
-                o controle vaca por vaca começa a valer.
-              </p>
-            </>
-          )}
-        </div>
-      </section>
-
-      <div className="botoes">
-        <button type="button" onClick={enviar} disabled={porNum ? !lista.length : !(Number(cabecas) > 0)}>Criar {codigo}</button>
-        <button type="button" className="fantasma" onClick={() => window.history.back()}>Cancelar</button>
       </div>
-    </Pagina>
+
+      <div className="nl-grade">
+        <div className="nl-principal">
+          <section className="cartao nl-passo">
+            <h2><span className="nl-n">1</span>O lote</h2>
+            <div className="dupla">
+              <div className="campo">
+                <label htmlFor="fazenda">Fazenda</label>
+                <select id="fazenda" value={fazendaId} onChange={(e) => setFazendaId(e.target.value)}>
+                  {d.fazendas.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}
+                </select>
+              </div>
+              <div className="campo">
+                <label htmlFor="codigo">Nome do lote</label>
+                <input id="codigo" value={cod === null ? sugerido : cod} onChange={(e) => setCod(e.target.value)} />
+              </div>
+            </div>
+            <div className="campo">
+              <label>Categoria</label>
+              <div className="nl-opcoes">
+                {CATEGORIAS.map((c) => (
+                  <button type="button" key={c.k} className={"nl-opcao" + (categoria === c.k ? " on" : "")} onClick={() => setCategoria(c.k)} aria-pressed={categoria === c.k}>
+                    <b>{c.nome}</b>
+                    <span>retira D{proto(d.cfg, c.k).retirada} · insemina D{proto(d.cfg, c.k).iatf}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="dupla">
+              <div className="campo">
+                <label htmlFor="onde">Onde o lote está</label>
+                <input id="onde" value={pasto} onChange={(e) => setPasto(e.target.value)} placeholder="ex.: pasto 5 e 6, piquete 2" />
+              </div>
+              <div className="campo">
+                <label htmlFor="obs">Observação</label>
+                <input id="obs" value={obs} onChange={(e) => setObs(e.target.value)} placeholder="ex.: gado do arrendamento" />
+              </div>
+            </div>
+          </section>
+
+          <section className="cartao nl-passo">
+            <h2><span className="nl-n">2</span>Protocolo</h2>
+            <div className="nl-opcoes tres">
+              {[
+                { id: "ja", nome: "Já protocolei", txt: "o D0 foi feito" },
+                { id: "depois", nome: "Tenho data marcada", txt: "vai para a agenda" },
+                { id: "sem", nome: "Só formei o lote", txt: "fica na fila, sem data" },
+              ].map((o) => (
+                <button type="button" key={o.id} className={"nl-opcao" + (modo === o.id ? " on" : "")} onClick={() => setModo(o.id)} aria-pressed={modo === o.id}>
+                  <b>{o.nome}</b><span>{o.txt}</span>
+                </button>
+              ))}
+            </div>
+            {modo !== "sem" && (
+              <div className="campo" style={{ marginTop: 12 }}>
+                <label htmlFor="nl-data">{modo === "ja" ? "Dia do protocolo" : "Dia marcado para o protocolo"}</label>
+                <input id="nl-data" type="date" value={data} onChange={(e) => setData(e.target.value)} />
+              </div>
+            )}
+            <div className="campo" style={{ marginBottom: 0 }}>
+              <label>Escore de condição corporal do lote <span className="nl-opcional">opcional</span></label>
+              <div className="escores">
+                {ESCORES.map((v) => (
+                  <button type="button" key={v} className={"escore" + (ecc === v ? " on" : "")} onClick={() => setEcc(ecc === v ? "" : v)}>{v}</button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="cartao nl-passo">
+            <h2><span className="nl-n">3</span>Animais do lote</h2>
+            <p className="aviso" style={{ marginTop: -4, marginBottom: 14 }}>
+              Pode colar os números separados por espaço, vírgula ou um por linha. Repetidos entram uma vez só. Se não tiver os números, ponha só a quantidade.
+            </p>
+            <div className="nl-grupos">
+              {GRUPOS.map((g) => (
+                <div className={"nl-grupo g-" + g.k} key={g.k} style={{ "--cor": g.cor }}>
+                  <div className="nl-grupo-topo">
+                    <div>
+                      <b>{g.nome}</b>
+                      <span>{g.k === "protocolo" ? "fazer" : "não mexer"}</span>
+                    </div>
+                    <span className="nl-grupo-n">{qtd(g.k)}</span>
+                  </div>
+                  <p className="nl-grupo-txt">{textoGrupo[g.k]}</p>
+                  <div className="nl-modo">
+                    <button type="button" className={grupos[g.k].porNum ? "on" : ""} onClick={() => mudarG(g.k, "porNum", true)}>Números</button>
+                    <button type="button" className={!grupos[g.k].porNum ? "on" : ""} onClick={() => mudarG(g.k, "porNum", false)}>Quantidade</button>
+                  </div>
+                  {grupos[g.k].porNum ? (
+                    <textarea rows={g.k === "protocolo" ? 5 : 3} aria-label={`Números: ${g.nome}`} value={grupos[g.k].nums}
+                      onChange={(e) => mudarG(g.k, "nums", e.target.value)} placeholder={g.k === "protocolo" ? "112 118 240 305 ..." : "opcional"} />
+                  ) : (
+                    <input inputMode="numeric" aria-label={`Quantidade: ${g.nome}`} value={grupos[g.k].qtd}
+                      onChange={(e) => mudarG(g.k, "qtd", e.target.value)} placeholder="ex.: 30" />
+                  )}
+                </div>
+              ))}
+            </div>
+            {repetidos.length > 0 && (
+              <p className="faixa-estoque" style={{ marginTop: 12 }}>
+                <Icone n="alerta" t={16} />
+                <span>Esses números estão em mais de um grupo: <b>{repetidos.join(", ")}</b>. Deixe cada vaca num grupo só.</span>
+              </p>
+            )}
+          </section>
+        </div>
+
+        <aside className="nl-resumo">
+          <div className="cartao">
+            <p className="sobretitulo" style={{ marginBottom: 2 }}>Resumo</p>
+            <h3 className="nl-resumo-nome">{codigo}</h3>
+            <p className="sub" style={{ marginTop: 0 }}>{(d.fazendas.find((f) => f.id === fazendaId) || {}).nome} · {categoria === "novilha" ? "Novilhas" : "Vacas"}{pasto.trim() ? ` · ${pasto.trim()}` : ""}</p>
+            <div className="nl-destaque">
+              <span className="nl-destaque-n">{qtd("protocolo")}</span>
+              <span>para protocolar</span>
+            </div>
+            <div className="nl-total"><b>{total}</b> cabeças no lote</div>
+            {total > 0 && (
+              <>
+                <div className="nl-barra" role="img" aria-label={`${qtd("protocolo")} protocolo, ${qtd("prenha")} prenhas, ${qtd("refugo")} refugo`}>
+                  {GRUPOS.map((g) => qtd(g.k) > 0 && <span key={g.k} style={{ width: (qtd(g.k) / total) * 100 + "%", background: g.cor }} />)}
+                </div>
+                <ul className="nl-legenda">
+                  {GRUPOS.map((g) => (
+                    <li key={g.k}><i style={{ background: g.cor }} />{g.nome}<b>{qtd(g.k)}</b></li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {p && (
+              <ul className="nl-datas">
+                {ETAPAS.map((e) => (
+                  <li key={e.k} style={{ "--cor": e.cor }}>
+                    <span>{e.nome} <em>{diaD({ categoria }, d.cfg, e.k)}</em></span>
+                    <b>{diaSemana(p[e.k])} {curto(p[e.k])}</b>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {modo === "sem" && <p className="aviso">Sem data: o lote fica na fila esperando protocolo.</p>}
+            <div className="nl-botoes">
+              <button type="button" className="largo grande" onClick={enviar} disabled={!pode}>Criar {codigo}</button>
+              <button type="button" className="fantasma largo" onClick={() => window.history.back()}>Cancelar</button>
+            </div>
+            {!qtd("protocolo") && <p className="aviso">Coloque pelo menos uma vaca para protocolar.</p>}
+          </div>
+        </aside>
+      </div>
+
+      <div className="nl-barra-cel">
+        <div><b>{qtd("protocolo")}</b> para protocolar · {total} no lote</div>
+        <button type="button" onClick={enviar} disabled={!pode}>Criar</button>
+      </div>
+    </div>
   );
 }
 
@@ -3203,7 +3492,9 @@ function Animais({ d, faz, mudarLote, trocarNumero }) {
               <button type="button" className="item-animal-topo" onClick={() => setSel(aberta ? null : id)} aria-expanded={aberta}>
                 <span className="item-num">{x.a.n}</span>
                 <span className="item-lote">{x.l.codigo} · {faz(x.l.fazendaId).nome}</span>
-                <span className={"situacao " + (x.a.s || "sem")}>{SITUACAO[x.a.s || ""]}</span>
+                {!ehPrenhas(x.l) && grupoDe(x.a) !== "protocolo"
+                  ? <span className={"situacao " + (grupoDe(x.a) === "prenha" ? "prenha" : "sem")}>{grupoInfo(grupoDe(x.a)).uma}</span>
+                  : <span className={"situacao " + (x.a.s || "sem")}>{SITUACAO[x.a.s || ""]}</span>}
               </button>
               <p className="hist">
                 entrou {x.entrou ? longo(x.entrou) : "sem data"}
@@ -4692,6 +4983,7 @@ const ESTADOS = [
   { k: "prenha", nome: "Prenhas", cor: "var(--bom)" },
   { k: "vazia", nome: "Vazias", cor: "var(--ruim)" },
   { k: "semResultado", nome: "Tocadas sem resultado lançado", cor: "var(--tinta-3)" },
+  { k: "refugo", nome: "Refugo nos lotes", cor: "var(--tinta-3)" },
 ];
 
 const etapaDoLote = (l) =>
@@ -4702,13 +4994,17 @@ const refDoLote = (l, a) => (ehPrenhas(l) ? (a && a.entrou) || l.criadoEm : l.da
 function situacaoRebanho(lotes) {
   const porVaca = {};
   lotes.forEach((l) => {
-    if (!ehPrenhas(l) && resultado(l).modo === "total") return;
+    const total = !ehPrenhas(l) && resultado(l).modo === "total";
     l.animais.forEach((a) => {
       if (a.s === "fora") return;
+      const g = ehPrenhas(l) ? "protocolo" : grupoDe(a);
+      if (total && g === "protocolo") return;
       const ref = refDoLote(l, a);
       const atual = porVaca[a.n];
       if (!atual || ref > atual.ref || (ref === atual.ref && ehPrenhas(l))) {
-        const estado = ehPrenhas(l) ? "prenha" : a.s === "prenha" ? "prenha" : a.s === "vazia" ? "vazia" : etapaDoLote(l);
+        /* prenha e refugo que só estão no lote valem como prenha e refugo */
+        const estado = g === "prenha" ? "prenha" : g === "refugo" ? "refugo"
+          : ehPrenhas(l) ? "prenha" : a.s === "prenha" ? "prenha" : a.s === "vazia" ? "vazia" : etapaDoLote(l);
         porVaca[a.n] = { ref, estado, lote: l, a };
       }
     });
@@ -4731,6 +5027,7 @@ function situacaoRebanho(lotes) {
     }
     const sem = Number(l.cabecas) || 0;
     if (sem) somar(l, ehPrenhas(l) ? "prenha" : etapaDoLote(l), sem);
+    if (!ehPrenhas(l)) { somar(l, "prenha", semNumeroDo(l, "prenha")); somar(l, "refugo", semNumeroDo(l, "refugo")); }
   });
   return conta;
 }
@@ -4770,7 +5067,7 @@ function Situacao({ d, faz }) {
       somaGrupo(nome, i, r.prenhas, r.vazias);
       return;
     }
-    l.animais.forEach((a) => {
+    doProtocolo(l).forEach((a) => {
       const dia = dataIAde(a, l);
       if (!dia || dia < de || dia > ate || a.s === "fora") return;
       const p = a.s === "prenha" ? 1 : 0, v = a.s === "vazia" ? 1 : 0;
@@ -5055,6 +5352,12 @@ export function RelatorioToqueVisao({ r }) {
               <span className="rel-v"><b>{l.vazias}</b> vazias</span>
               {l.semResultado > 0 && <span><b>{l.semResultado}</b> sem resultado</span>}
             </div>
+            {(l.prenhasNoLote > 0 || l.refugo > 0) && (
+              <p className="rel-nota" style={{ marginTop: 0, marginBottom: 8 }}>
+                Fora do protocolo, no mesmo lote: {[l.prenhasNoLote ? `${l.prenhasNoLote} já prenhas` : "", l.refugo ? `${l.refugo} refugo` : ""].filter(Boolean).join(" e ")}.
+                Total no lote: {l.totalLote}.
+              </p>
+            )}
             <dl className="rel-ficha">
               {l.touro && <><dt>Touro</dt><dd>{l.touro}</dd></>}
               {l.ia && <><dt>Inseminação</dt><dd>{longo(l.ia)}</dd></>}
@@ -5379,17 +5682,18 @@ function montarPlanilhasFases(d, faz, { fazenda, de, ate }) {
   };
   /* cada lote: uma linha por animal com número, e uma linha para as cabeças sem número */
   const linhasDo = (l, montar) => {
-    const r = l.animais.filter((a) => a.s !== "fora").map((a) => montar(a));
+    /* as fases do protocolo só têm quem foi protocolado; prenhas e refugo do lote ficam no resumo */
+    const r = doProtocolo(l).filter((a) => a.s !== "fora").map((a) => montar(a));
     if (Number(l.cabecas) > 0) r.push(montar({ n: `sem número (${l.cabecas} cabeças)`, s: "" }, true));
     return r;
   };
   const base = (l) => [faz(l.fazendaId).nome, l.codigo, catDe(l) === "novilha" ? "Novilha" : "Vaca"];
 
-  const resumo = [["Fazenda", "Lote", "Categoria", "Local", "Animais", "Escore", "Protocolo (D0)", "Situação", "Retirada", "Situação", "Inseminação", "Situação", "Toque", "Situação", "Touro", "Prenhas", "Vazias", "Taxa de prenhez (%)", "Observação"]];
+  const resumo = [["Fazenda", "Lote", "Categoria", "Local", "Para protocolar", "Prenhas no lote", "Refugo", "Total no lote", "Escore", "Protocolo (D0)", "Situação", "Retirada", "Situação", "Inseminação", "Situação", "Toque", "Situação", "Touro", "Prenhas", "Vazias", "Taxa de prenhez (%)", "Observação"]];
   lotes.forEach((l) => {
     const r = resultado(l);
     resumo.push([
-      ...base(l).slice(0, 2), base(l)[2], l.pasto || "", cab(l), l.ecc ? Number(l.ecc) : "",
+      ...base(l).slice(0, 2), base(l)[2], l.pasto || "", cab(l), qtdGrupo(l, "prenha") || "", qtdGrupo(l, "refugo") || "", totalLote(l), l.ecc ? Number(l.ecc) : "",
       dt(dataEtapa(l, "d0")), situacaoEtapa(l, "d0"), dt(dataEtapa(l, "retirada")), situacaoEtapa(l, "retirada"),
       dt(dataEtapa(l, "iatf")), situacaoEtapa(l, "iatf"), dt(dataEtapa(l, "dg")), situacaoEtapa(l, "dg"),
       l.touro || "", r.avaliadas ? r.prenhas : "", r.avaliadas ? r.vazias : "", taxa(r.prenhas, r.avaliadas) ?? "", l.obs || "",
@@ -5489,11 +5793,11 @@ function montarPlanilhaLote(d, faz, l) {
 
   cheia("FABRO · CONTROLE DE LOTES", "marca", 16);
   cheia(`Lote ${l.codigo}`, "titulo", 36);
-  cheia(`${fazNome} · ${l.pasto || "sem local"} · ${cat} · ${cab(l)} animais`, "subtitulo", 20);
+  cheia(`${fazNome} · ${l.pasto || "sem local"} · ${cat} · ${cab(l)} para protocolar${totalLote(l) > cab(l) ? ` · ${totalLote(l)} no lote` : ""}`, "subtitulo", 20);
   add([], 8);
 
   const kpis = [
-    ["ANIMAIS", cab(l), "kpi"],
+    [prenhasLote ? "ANIMAIS" : "PARA PROTOCOLAR", cab(l), "kpi"],
     ["PRENHEZ", tx === null ? "—" : tx, tx === null ? "kpi" : "kpiPct"],
     ["PRENHAS", r.avaliadas || prenhasLote ? (prenhasLote ? cab(l) : r.prenhas) : "—", "kpiBom"],
     ["VAZIAS", r.avaliadas ? r.vazias : "—", "kpiRuim"],
@@ -5517,6 +5821,9 @@ function montarPlanilhaLote(d, faz, l) {
     junta(i, 1, 2); junta(i, 5, 7);
   };
   par("Fazenda", fazNome, "Local", l.pasto || "sem local");
+  if (!prenhasLote && totalLote(l) > cab(l)) {
+    par("Total no lote", `${totalLote(l)} cabeças`, "Fora do protocolo", [qtdGrupo(l, "prenha") ? `${qtdGrupo(l, "prenha")} prenhas` : "", qtdGrupo(l, "refugo") ? `${qtdGrupo(l, "refugo")} refugo` : ""].filter(Boolean).join(" e "));
+  }
   par("Categoria", cat, "Escore", l.ecc || "—");
   par("Touro", touros.join(", ") || "—", "Inseminador", inseminadores.join(", ") || "—");
   par("Criado em", l.criadoEm ? longo(l.criadoEm) : "—", "Situação",
@@ -5596,23 +5903,28 @@ function montarPlanilhaLote(d, faz, l) {
     .map((v) => ({ v, e: "cab" })), 30);
   const inicioTabela = A.length;
   const dataEtapa = (k) => (l.datas[k].feito ? { v: dt(l.datas[k].feito), e: "dataFeita" } : p[k] ? { v: dt(p[k]), e: "dataPrev" } : { v: "", e: "txtC" });
-  const ordenados = [...vivos].sort((a, b) => numeroOrdem(a.n) - numeroOrdem(b.n) || String(a.n).localeCompare(String(b.n)));
+  /* protocolo primeiro, depois as prenhas e o refugo que só estão no lote */
+  const ordemGrupo = { protocolo: 0, prenha: 1, refugo: 2 };
+  const ordenados = [...vivos].sort((a, b) => (prenhasLote ? 0 : ordemGrupo[grupoDe(a)] - ordemGrupo[grupoDe(b)])
+    || numeroOrdem(a.n) - numeroOrdem(b.n) || String(a.n).localeCompare(String(b.n)));
   ordenados.forEach((a, i) => {
     const z = i % 2 ? "Z" : "";
-    const ia = a.dataIA || (prenhasLote ? null : l.datas.iatf.feito);
-    const sit = a.s ? SITUACAO[a.s] : prenhasLote ? "prenha" : prox ? `em ${prox.nome.toLowerCase()}` : "sem resultado";
+    const foraDoProtocolo = !prenhasLote && grupoDe(a) !== "protocolo";
+    const semEtapas = prenhasLote || foraDoProtocolo;
+    const ia = a.dataIA || (semEtapas ? null : l.datas.iatf.feito);
+    const sit = foraDoProtocolo ? `${grupoInfo(grupoDe(a)).uma} (não mexer)` : a.s ? SITUACAO[a.s] : prenhasLote ? "prenha" : prox ? `em ${prox.nome.toLowerCase()}` : "sem resultado";
     const cel = (v, e) => ({ v, e: e + z });
     addA([
       cel(/^\d+$/.test(a.n) ? Number(a.n) : a.n, "animal"),
-      cel(sit, "txtC"),
-      ...(prenhasLote ? [cel("", "txtC"), cel("", "txtC"), cel("", "txtC"), cel("", "txtC")] : [dataEtapa("d0"), cel(conferido("d0", a.n), "txtC"), dataEtapa("retirada"), cel(conferido("retirada", a.n), "txtC")]),
-      a.dataIA ? { v: dt(a.dataIA), e: "dataFeita" } : prenhasLote ? cel("", "txtC") : dataEtapa("iatf"),
-      cel(a.touro || l.touro || "", "txt"),
+      foraDoProtocolo ? { v: sit, e: grupoDe(a) === "prenha" ? "prenha" : "previsto" } : cel(sit, "txtC"),
+      ...(semEtapas ? [cel("", "txtC"), cel("", "txtC"), cel("", "txtC"), cel("", "txtC")] : [dataEtapa("d0"), cel(conferido("d0", a.n), "txtC"), dataEtapa("retirada"), cel(conferido("retirada", a.n), "txtC")]),
+      a.dataIA ? { v: dt(a.dataIA), e: "dataFeita" } : semEtapas ? cel("", "txtC") : dataEtapa("iatf"),
+      cel(a.touro || (semEtapas ? "" : l.touro) || "", "txt"),
       cel(a.inseminador || "", "txt"),
-      cel(prenhasLote ? "" : conferido("iatf", a.n), "txtC"),
-      prenhasLote ? cel("", "txtC") : dataEtapa("dg"),
+      cel(semEtapas ? "" : conferido("iatf", a.n), "txtC"),
+      semEtapas ? cel("", "txtC") : dataEtapa("dg"),
       a.s === "prenha" ? { v: "prenha", e: "prenha" } : a.s === "vazia" ? { v: "vazia", e: "vazia" } : cel("", "txtC"),
-      cel(ia && !prenhasLote && l.datas.dg.feito ? entreDias(ia, l.datas.dg.feito) : "", "num"),
+      cel(ia && !semEtapas && l.datas.dg.feito ? entreDias(ia, l.datas.dg.feito) : "", "num"),
       cel(a.s === "prenha" && ia ? dt(somaDias(ia, GEST(d.cfg))) : "", "data"),
       cel(a.obs || "", "txt"),
     ], 20);
