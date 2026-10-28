@@ -1940,9 +1940,46 @@ function TrocaNumero({ d, loteId, numero, trocar, depois }) {
 
 /* ----------------------------------------------------------- modo curral  */
 
-/* Conferência no curral de um ou mais lotes ao mesmo tempo. Cada passada fica guardada no
-   aparelho enquanto você trabalha: se fechar o site ou acabar a bateria, continua de onde parou.
-   Tudo o que muda nos animais (inseminação, resultado, entrar ou sair do lote) pode ser voltado. */
+/* observações rápidas de cada etapa, um toque e fica gravado na vaca */
+const NOTAS_RAPIDAS = {
+  d0: ["magra", "machucada", "bezerro ao pé", "em cio", "reaproveitou implante"],
+  retirada: ["perdeu o implante", "implante quebrado", "em cio", "machucada"],
+  iatf: ["sem cio", "cio forte", "difícil de inseminar", "repasse"],
+  dg: ["prenhez inicial", "reavaliar", "possível aborto", "cisto"],
+  conf: ["magra", "machucada", "perto de parir", "bezerro ao pé"],
+};
+/* 0505 e 505 são a mesma vaca; maiúscula e minúscula também */
+const normalizarN = (s) => String(s || "").trim().toUpperCase().replace(/^0+(?=.)/, "");
+
+const preferencia = {
+  ler: (k, padrao) => { try { const v = localStorage.getItem("curral:" + k); return v === null ? padrao : JSON.parse(v); } catch { return padrao; } },
+  gravar: (k, v) => { try { localStorage.setItem("curral:" + k, JSON.stringify(v)); } catch { /* sem espaço */ } },
+};
+
+/* bip diferente para cada caso, para trabalhar olhando para a vaca */
+function bip(tipo) {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = bip.ctx || (bip.ctx = new Ctx());
+    const tons = tipo === "ok" ? [[880, 0.08]] : tipo === "prenha" ? [[880, 0.07], [1175, 0.09]] : tipo === "vazia" ? [[440, 0.12]]
+      : tipo === "estranha" ? [[330, 0.12], [262, 0.18]] : [[523, 0.2]];
+    let t = ctx.currentTime;
+    tons.forEach(([f, dur]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + dur);
+      t += dur + 0.04;
+    });
+  } catch { /* aparelho sem som */ }
+}
+const vibrar = (padrao) => { try { if (navigator.vibrate) navigator.vibrate(padrao); } catch { /* sem vibração */ } };
+
+/* Conferência no curral de um ou mais lotes ao mesmo tempo, pensada para o celular:
+   teclado grande na tela, toque com um toque só (número + Prenha/Vazia), bip e vibração,
+   tela sempre acesa. Cada passada fica guardada no aparelho para continuar depois, e tudo
+   o que muda nos animais pode ser voltado. */
 function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
   const lotes = loteIds.map((id) => d.lotes.find((l) => l.id === id)).filter(Boolean);
   const principal = lotes[0];
@@ -1961,13 +1998,27 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
   const [tirados, setTirados] = useState(sessao ? sessao.tirados : []);
   const [acoes, setAcoes] = useState(sessao ? sessao.acoes : []);
   const [touro, setTouro] = useState(sessao ? sessao.touro : (principal && principal.touro) || "");
+  const [inseminador, setInseminador] = useState(sessao ? sessao.inseminador || "" : "");
+  const [inicio, setInicio] = useState(sessao ? sessao.inicio || null : null);
   const [incluirEm, setIncluirEm] = useState(principal ? principal.id : "");
   const [retomada, setRetomada] = useState(sessao && sessao.lidos.length ? sessao.salvoEm : null);
   const [ultimo, setUltimo] = useState(null);
   const [txt, setTxt] = useState("");
+  const [teclado, setTeclado] = useState(() => preferencia.ler("teclado",
+    typeof window !== "undefined" && window.matchMedia && window.matchMedia("(pointer: coarse)").matches ? "grande" : "celular"));
   const [letras, setLetras] = useState(false);
+  const [som, setSom] = useState(() => preferencia.ler("som", true));
   const [fichaN, setFichaN] = useState(null);
-  const [verLista, setVerLista] = useState(true);
+  const [aba, setAba] = useState("passaram");
+  const [busca, setBusca] = useState("");
+  const [acaoN, setAcaoN] = useState(null);
+  const [trocarEtapa, setTrocarEtapa] = useState(false);
+  /* painel de touro e inseminador: começa aberto se ainda não tem touro e só fecha quando a pessoa fecha */
+  const [verConfig, setVerConfig] = useState(() => !(sessao ? sessao.touro : principal && principal.touro));
+  const [resumo, setResumo] = useState(false);
+  const [marcarFora, setMarcarFora] = useState(false);
+  const [abrirRelatorio, setAbrirRelatorio] = useState(true);
+  const [agora, setAgora] = useState(Date.now());
   const campo = useRef(null);
 
   useEffect(() => {
@@ -1975,21 +2026,41 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
     return () => { document.body.style.overflow = ""; };
   }, []);
 
+  /* tela sempre acesa enquanto o curral estiver aberto */
+  useEffect(() => {
+    let trava = null, vivo = true;
+    const pedir = async () => {
+      try { if (navigator.wakeLock && document.visibilityState === "visible") trava = await navigator.wakeLock.request("screen"); } catch { /* sem suporte */ }
+      if (!vivo && trava) trava.release().catch(() => {});
+    };
+    pedir();
+    const voltou = () => { if (document.visibilityState === "visible") pedir(); };
+    document.addEventListener("visibilitychange", voltou);
+    return () => { vivo = false; document.removeEventListener("visibilitychange", voltou); if (trava) trava.release().catch(() => {}); };
+  }, []);
+
+  /* relógio do manejo */
+  useEffect(() => { const t = setInterval(() => setAgora(Date.now()), 10000); return () => clearInterval(t); }, []);
+
   /* guarda a conferência no aparelho a cada passada */
   useEffect(() => {
-    local.gravar(chave, { etapa, lidos, tirados, acoes, touro, salvoEm: new Date().toISOString() });
-  }, [chave, etapa, lidos, tirados, acoes, touro]);
+    local.gravar(chave, { etapa, lidos, tirados, acoes, touro, inseminador, inicio, salvoEm: new Date().toISOString() });
+  }, [chave, etapa, lidos, tirados, acoes, touro, inseminador, inicio]);
+
+  useEffect(() => { preferencia.gravar("teclado", teclado); }, [teclado]);
+  useEffect(() => { preferencia.gravar("som", som); }, [som]);
 
   if (!principal) return null;
 
   const loteDe = (n) => lotes.find((l) => l.animais.some((a) => a.n === n)) || null;
   const animalDe = (n) => { const l = loteDe(n); return l ? l.animais.find((a) => a.n === n) : null; };
-  const nomes = lotes.flatMap((l) => l.animais.map((a) => a.n));
+  const nomes = lotes.flatMap((l) => l.animais.filter((a) => a.s !== "fora").map((a) => a.n));
   const passou = lidos.filter((x) => x.tipo === "ok" || x.tipo === "incluida");
   const okN = passou.map((x) => x.n);
   const estranhas = lidos.filter((x) => x.tipo === "estranha");
   const faltam = nomes.filter((n) => !okN.includes(n));
-  const corEtapa = (etapasCurral.find((e) => e.k === etapa) || etapasCurral[0]).cor;
+  const etapaAtual = etapasCurral.find((e) => e.k === etapa) || etapasCurral[0];
+  const corEtapa = etapaAtual.cor;
   const nomeEtapa = soPrenhas ? "da conferência" : DA_ETAPA[etapa];
 
   /* placar do toque, conforme os animais vão passando */
@@ -1999,63 +2070,121 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
   const semRes = sit.length - pr - vz;
   const txDg = taxa(pr, pr + vz);
 
+  /* tempo e ritmo */
+  const minutosPassados = inicio ? Math.max(0, (agora - new Date(inicio).getTime()) / 60000) : 0;
+  const porHora = minutosPassados >= 2 && passou.length ? Math.round(passou.length / (minutosPassados / 60)) : null;
+  const faltaMin = porHora && faltam.length ? Math.round((faltam.length / porHora) * 60) : null;
+  const fmtMin = (m) => (m < 1 ? "agora" : m >= 60 ? `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, "0")}` : `${Math.round(m)} min`);
+
+  /* touros já usados no sistema, para trocar com um toque */
+  const tourosUsados = [...new Set(d.lotes.flatMap((l) => [l.touro, ...l.animais.map((a) => a.touro)]).filter(Boolean))].slice(0, 8);
+  const contaTouro = {};
+  passou.forEach((x) => { const a = animalDe(x.n); if (a && a.touro && etapa === "iatf") contaTouro[a.touro] = (contaTouro[a.touro] || 0) + 1; });
+
   const mudarAnimal = (loteId, n, fn) =>
     mudarLotes((l) => (l.id === loteId ? { ...l, animais: l.animais.map((a) => (a.n === n ? fn(a) : a)) } : l));
-  const focar = () => setTimeout(() => campo.current && campo.current.focus(), 0);
+  const focar = () => { if (teclado === "celular") setTimeout(() => campo.current && campo.current.focus(), 0); };
+  const sinal = (tipo) => {
+    if (som) bip(tipo);
+    vibrar(tipo === "estranha" ? [90, 60, 90] : tipo === "repetida" ? [200] : tipo === "vazia" ? [60, 40, 60] : [40]);
+  };
 
-  const passar = () => {
-    const n = txt.trim();
+  /* o que se sabe da vaca: aparece no cartão do último animal e na ficha */
+  const infoDe = (n) => {
+    const l = loteDe(n);
+    const a = animalDe(n);
+    const hist = ficha(n, d);
+    const vaziasAntes = hist.filter((h) => !h.prenhas && h.s === "vazia" && (!l || h.lote.id !== l.id)).length;
+    const ia = a ? a.dataIA || (l && !ehPrenhas(l) ? l.datas.iatf.feito : null) : null;
+    return { l, a, ia, dias: ia ? entreDias(ia, hojeISO()) : null, vaziasAntes, passagens: hist.length };
+  };
+
+  /* acha o número digitado, mesmo com zero na frente ou letra minúscula */
+  const resolver = (bruto) => {
+    if (loteDe(bruto)) return bruto;
+    const alvo = normalizarN(bruto);
+    return nomes.find((x) => normalizarN(x) === alvo) || bruto;
+  };
+
+  /* passa um animal; devolve o que aconteceu para quem chamou decidir o resto */
+  const passar = (entrada) => {
+    const bruto = String(entrada !== undefined ? entrada : txt).trim();
     setTxt("");
+    setAcaoN(null);
     focar();
-    if (!n) return;
+    if (!bruto) return null;
     setRetomada(null);
+    if (!inicio) setInicio(new Date().toISOString());
+    const n = resolver(bruto);
     if (lidos.some((x) => x.n === n)) {
-      setUltimo({ n, tipo: "repetida", msg: "esta já passou agora há pouco" });
-      return;
+      sinal("repetida");
+      const r = { n, tipo: "repetida", msg: "essa já passou agora há pouco" };
+      setUltimo(r);
+      return r;
     }
     const l = loteDe(n);
     if (l) {
       const antes = l.animais.find((a) => a.n === n);
       setLidos([{ n, tipo: "ok", loteId: l.id, antes, hora: new Date().toISOString() }, ...lidos]);
       setAcoes([...acoes, { tipo: "passou", n }]);
+      let msg = `confere, é do ${l.codigo}`;
       if (etapa === "iatf") {
         const t = touro.trim() || l.touro || "";
-        mudarAnimal(l.id, n, (a) => ({ ...a, dataIA: hojeISO(), touro: t }));
-        setUltimo({ n, tipo: "ok", msg: t ? `inseminada com ${t}` : `confere, é do ${l.codigo}` });
-      } else {
-        setUltimo({ n, tipo: "ok", msg: `confere, é do ${l.codigo}` });
+        mudarAnimal(l.id, n, (a) => ({ ...a, dataIA: hojeISO(), touro: t, ...(inseminador.trim() ? { inseminador: inseminador.trim() } : {}) }));
+        msg = t ? `inseminada com ${t}` : msg;
       }
-      return;
+      const r = { n, tipo: "ok", msg, corrigido: n !== bruto ? bruto : null };
+      setUltimo(r);
+      return r;
     }
     const outros = d.lotes.filter((x) => !loteIds.includes(x.id) && x.animais.some((a) => a.n === n));
     const outro = outros.find((x) => !x.apartadoEm) || outros[0];
     setLidos([{ n, tipo: "estranha", loteId: null, antes: null, hora: new Date().toISOString() }, ...lidos]);
     setAcoes([...acoes, { tipo: "passou", n }]);
-    setUltimo({
-      n, tipo: "estranha",
-      msg: outro ? `não é deste lote, esta é do ${outro.codigo}` : `não é ${varios ? "destes lotes" : "deste lote"} e não está em nenhum outro`,
-    });
-  };
-
-  /* coloca no lote um animal que passou e não era dele; no toque, já com o resultado */
-  const incluir = (n, s) => {
-    const destino = lotes.find((l) => l.id === incluirEm) || principal;
-    const novo = {
-      n, s: s || "", entrou: hojeISO(),
-      ...(etapa === "iatf" ? { dataIA: hojeISO(), touro: touro.trim() || destino.touro || "" } : {}),
-    };
-    mudarLotes((l) => (l.id === destino.id ? { ...l, animais: [...l.animais, novo] } : l));
-    setLidos(lidos.map((x) => (x.n === n ? { ...x, tipo: "incluida", loteId: destino.id } : x)));
-    setAcoes([...acoes, { tipo: "incluiu", n }]);
-    setUltimo(null);
-    focar();
+    sinal("estranha");
+    const r = { n, tipo: "estranha", msg: outro ? `não é deste lote, essa é do ${outro.codigo}` : `não é ${varios ? "destes lotes" : "deste lote"} e não está em nenhum outro` };
+    setUltimo(r);
+    return r;
   };
 
   const darResultado = (n, s) => {
     const l = loteDe(n);
     if (!l) return;
     mudarAnimal(l.id, n, (a) => ({ ...a, s }));
-    if (ultimo && ultimo.n === n) setUltimo(null);
+    sinal(s);
+    if (ultimo && ultimo.n === n) setUltimo({ ...ultimo, resultado: s });
+  };
+
+  /* toque com um toque só: número + Prenha ou Vazia */
+  const passarComResultado = (s, entrada) => {
+    const r = passar(entrada);
+    if (!r) return;
+    if (r.tipo === "ok") {
+      const l = loteDe(r.n);
+      mudarAnimal(l.id, r.n, (a) => ({ ...a, s }));
+      sinal(s);
+      setUltimo({ ...r, resultado: s });
+    } else if (r.tipo === "estranha") {
+      setUltimo({ ...r, resultadoPedido: s });
+    } else if (r.tipo === "repetida") {
+      setUltimo({ ...r, msg: `já passou; quer trocar o resultado para ${s}?`, trocarPara: s });
+    }
+  };
+
+  const passarSimples = () => { const r = passar(); if (r && r.tipo === "ok") sinal("ok"); };
+
+  /* coloca no lote um animal que passou e não era dele; no toque, já com o resultado */
+  const incluir = (n, s) => {
+    const destino = lotes.find((l) => l.id === incluirEm) || principal;
+    const novo = {
+      n, s: s || "", entrou: hojeISO(),
+      ...(etapa === "iatf" ? { dataIA: hojeISO(), touro: touro.trim() || destino.touro || "", ...(inseminador.trim() ? { inseminador: inseminador.trim() } : {}) } : {}),
+    };
+    mudarLotes((l) => (l.id === destino.id ? { ...l, animais: [...l.animais, novo] } : l));
+    setLidos(lidos.map((x) => (x.n === n ? { ...x, tipo: "incluida", loteId: destino.id } : x)));
+    setAcoes([...acoes, { tipo: "incluiu", n }]);
+    setUltimo({ n, tipo: "ok", msg: `incluída no ${destino.codigo}`, resultado: s || null });
+    sinal(s || "ok");
     focar();
   };
 
@@ -2081,6 +2210,7 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
     mudarLotes((x) => (x.id === l.id ? { ...x, animais: x.animais.filter((a) => a.n !== n) } : x));
     setTirados([{ n, loteId: l.id, animal }, ...tirados]);
     setAcoes([...acoes, { tipo: "tirou", n }]);
+    setAcaoN(null);
   };
 
   const devolver = (n) => {
@@ -2101,6 +2231,7 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
       if (e) mudarLotes((l) => (l.id === e.loteId ? { ...l, animais: l.animais.filter((x) => x.n !== a.n) } : l));
       setLidos(lidos.map((x) => (x.n === a.n ? { ...x, tipo: "estranha", loteId: null } : x)));
       setAcoes(acoes.slice(0, -1));
+      setUltimo(null);
       return;
     }
     voltar(a.n);
@@ -2108,25 +2239,39 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
   const descricaoUltima = (() => {
     const a = acoes[acoes.length - 1];
     if (!a) return "";
-    return a.tipo === "tirou" ? `devolver a ${a.n} ao lote` : a.tipo === "incluiu" ? `tirar a ${a.n} que foi incluída` : `voltar a ${a.n}`;
+    return a.tipo === "tirou" ? `devolver a ${a.n}` : a.tipo === "incluiu" ? `tirar a ${a.n} incluída` : `voltar a ${a.n}`;
   })();
+
+  const anotar = (n, texto) => {
+    const l = loteDe(n);
+    if (!l) return;
+    const marca = `${texto} (${etapaAtual.nome.toLowerCase()} ${curto(hojeISO())})`;
+    mudarAnimal(l.id, n, (a) => ({ ...a, obs: [a.obs, marca].filter(Boolean).join(" · ") }));
+  };
 
   const encerrar = () => {
     const hoje = hojeISO();
+    const fora = marcarFora ? new Set(faltam) : null;
     mudarLotes((l) => {
       if (!loteIds.includes(l.id)) return l;
-      const nomesL = l.animais.map((a) => a.n);
+      const animais = fora ? l.animais.map((a) => (fora.has(a.n) ? { ...a, s: "fora" } : a)) : l.animais;
+      const nomesL = l.animais.filter((a) => a.s !== "fora").map((a) => a.n);
       const presentes = okN.filter((n) => nomesL.includes(n));
-      const registro = { data: hoje, presentes, ausentes: nomesL.filter((n) => !presentes.includes(n)), total: nomesL.length, junto: varios ? lotes.map((x) => x.codigo) : undefined };
-      if (ehPrenhas(l) || etapa === "conf") return { ...l, conf: { ...(l.conf || {}), conferencia: registro } };
+      const registro = {
+        data: hoje, presentes, ausentes: nomesL.filter((n) => !presentes.includes(n)), total: nomesL.length,
+        junto: varios ? lotes.map((x) => x.codigo) : undefined,
+        inicio: inicio || undefined, fim: new Date().toISOString(),
+      };
+      if (ehPrenhas(l) || etapa === "conf") return { ...l, animais, conf: { ...(l.conf || {}), conferencia: registro } };
       return {
-        ...l,
+        ...l, animais,
         conf: { ...(l.conf || {}), [etapa]: registro },
         datas: { ...l.datas, [etapa]: { ...l.datas[etapa], feito: l.datas[etapa].feito || hoje } },
       };
     });
     local.apagar(chave);
     fechar();
+    if (etapa === "dg" && abrirRelatorio) setTimeout(() => ir("#/relatorio-toque/" + hoje), 50);
   };
   const descartar = () => {
     if (!window.confirm("Descartar esta conferência? A lista de quem passou se perde. O que já foi lançado nos animais (inseminação, resultado) continua gravado.")) return;
@@ -2137,8 +2282,11 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
   const pct = nomes.length ? Math.round((okN.filter((n) => nomes.includes(n)).length / nomes.length) * 100) : 0;
   const chipSit = (s) => (s === "prenha" ? "prenha" : s === "vazia" ? "vazia" : s === "fora" ? "fora" : "");
 
-  /* ficha do animal aberta no curral */
-  const fichaLote = fichaN ? loteDe(fichaN) : null;
+  /* sugestões enquanto digita: números do lote que ainda não passaram */
+  const sugestoes = txt.trim()
+    ? faltam.filter((n) => normalizarN(n).includes(normalizarN(txt)) && n !== txt).slice(0, 8)
+    : [];
+
   const renomearNaLista = (de, para) => {
     setLidos(lidos.map((x) => (x.n === de ? { ...x, n: para, antes: x.antes ? { ...x.antes, n: para } : x.antes } : x)));
     setTirados(tirados.map((x) => (x.n === de ? { ...x, n: para, animal: { ...x.animal, n: para } } : x)));
@@ -2147,246 +2295,453 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
     setFichaN(para);
   };
 
+  const tecla = (t) => {
+    if (t === "apagar") setTxt(txt.slice(0, -1));
+    else if (t === "limpar") setTxt("");
+    else setTxt((txt + t).slice(0, 20));
+  };
+
+  /* informação do último animal */
+  const infoUltimo = ultimo && ultimo.tipo !== "estranha" ? infoDe(ultimo.n) : null;
+  const filtroBusca = (n) => !busca.trim() || normalizarN(n).includes(normalizarN(busca));
+
+  const acaoPrincipal = etapa === "dg" ? null : etapa === "iatf" ? "Inseminar" : "Passar";
+
   return (
-    <div className="curral" role="dialog" aria-modal="true" aria-label="Conferência no curral" style={{ "--cor": corEtapa }}>
-      <div className="curral-wrap">
-        <div className="curral-topo">
-          <div>
-            <p className="sobretitulo">Modo curral{varios ? ` · ${lotes.length} lotes juntos` : ""}</p>
-            <h1>{lotes.map((l) => l.codigo).join(" + ")}</h1>
-            <p className="sub">Passando os animais {nomeEtapa}</p>
+    <div className={"c2" + (teclado === "grande" ? " com-teclado" : "")} role="dialog" aria-modal="true" aria-label="Conferência no curral" style={{ "--cor": corEtapa }}>
+      <header className="c2-topo">
+        <div className="c2-topo-linha">
+          <button type="button" className="c2-voltar" onClick={fechar} aria-label="Sair e continuar depois" title="Sair e continuar depois">
+            <Icone n="voltar" t={22} />
+          </button>
+          <div className="c2-titulo">
+            <b>{lotes.map((l) => l.codigo).join(" + ")}</b>
+            <span>{etapaAtual.nome}{varios ? ` · ${lotes.length} lotes` : ""}</span>
           </div>
-          <button type="button" className="fantasma mini" onClick={fechar} title="A conferência fica guardada para continuar depois">Sair</button>
+          <button type="button" className="c2-encerrar" onClick={() => setResumo(true)} disabled={!lidos.length}>Encerrar</button>
         </div>
-
-        {retomada && (
-          <div className="faixa-retomada">
-            <span>Continuando a conferência de {curto(retomada.slice(0, 10))} às {retomada.slice(11, 16)}: {passou.length} já passaram.</span>
-            <button type="button" className="fantasma mini" onClick={() => {
-              if (!window.confirm("Começar do zero? A lista de quem passou se perde (o que foi lançado nos animais continua).")) return;
-              setLidos([]); setTirados([]); setAcoes([]); setRetomada(null); setUltimo(null);
-            }}>Começar do zero</button>
-          </div>
-        )}
-
-        {etapasCurral.length > 1 && (
-          <Abas itens={etapasCurral.map((e) => ({ id: e.k, nome: e.nome }))} valor={etapa} mudar={setEtapa} />
-        )}
-
-        <div className="placar">
-          <div>
-            <div className="n">{passou.length}<small> de {nomes.length}</small></div>
-            <div className="r">conferidas</div>
-          </div>
-          <div className={faltam.length ? "ruim" : "bom"}>
-            <div className="n">{faltam.length}</div>
-            <div className="r">faltando</div>
-          </div>
-          <div className={estranhas.length ? "ruim" : ""}>
-            <div className="n">{estranhas.length}</div>
-            <div className="r">de fora</div>
-          </div>
+        <div className="c2-progresso" aria-hidden="true"><span style={{ width: pct + "%" }} /></div>
+        <div className="c2-contas" aria-live="polite">
+          <span><b>{passou.length}</b> de {nomes.length}</span>
+          <span className={faltam.length ? "" : "bom-texto"}>faltam <b>{faltam.length}</b></span>
+          {estranhas.length > 0 && <span className="ruim-texto">de fora <b>{estranhas.length}</b></span>}
+          {inicio && <span className="c2-tempo">{fmtMin(minutosPassados)}{porHora ? ` · ${porHora}/h` : ""}{faltaMin ? ` · falta ~${fmtMin(faltaMin)}` : ""}</span>}
         </div>
-        <div className="progresso" aria-hidden="true"><span style={{ width: pct + "%" }} /></div>
+      </header>
 
-        {etapa === "dg" && (
-          <div className="placar-dg" aria-live="polite">
-            <div className="placar-dg-taxa">
-              <span className="numero-rot">Prenhez até agora</span>
-              <b>{txDg === null ? "—" : txDg + "%"}</b>
+      <div className="c2-corpo">
+        <div className="c2-principal">
+          {retomada && (
+            <div className="faixa-retomada">
+              <span>Continuando a conferência de {curto(retomada.slice(0, 10))} às {retomada.slice(11, 16)}: {passou.length} já passaram.</span>
+              <button type="button" className="fantasma mini" onClick={() => {
+                if (!window.confirm("Começar do zero? A lista de quem passou se perde (o que foi lançado nos animais continua).")) return;
+                setLidos([]); setTirados([]); setAcoes([]); setRetomada(null); setUltimo(null); setInicio(null);
+              }}>Começar do zero</button>
             </div>
-            <div className="placar-dg-conta">
-              <span className="bom-texto">{pr} prenhas</span>
-              <span className="ruim-texto">{vz} vazias</span>
-              {semRes > 0 && <span>{semRes} sem resultado</span>}
-            </div>
-          </div>
-        )}
-
-        {etapa === "iatf" && (
-          <div className="campo">
-            <label htmlFor="touro-rodada">Touro desta rodada</label>
-            <input id="touro-rodada" value={touro} onChange={(e) => setTouro(e.target.value)} placeholder="ex.: Camarada FIV" />
-            <p className="aviso">Toda vaca que passar entra com este touro. Trocou de partida, troca aqui e segue.</p>
-          </div>
-        )}
-
-        <div className="leitor">
-          <input
-            ref={campo}
-            autoFocus
-            inputMode={letras ? "text" : "numeric"}
-            autoCapitalize="characters"
-            autoComplete="off"
-            aria-label="Número do animal"
-            value={txt}
-            placeholder="número"
-            onChange={(e) => setTxt(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && passar()}
-          />
-          <div className="botoes">
-            <button type="button" className="grande" style={{ flex: 1 }} onClick={passar}>Passar animal</button>
-            <button type="button" className="fantasma grande" onClick={() => { setLetras(!letras); focar(); }}
-              aria-label={letras ? "Usar teclado de números" : "Usar teclado com letras"}>
-              {letras ? "123" : "ABC"}
-            </button>
-          </div>
-          {acoes.length > 0 && (
-            <button type="button" className="fantasma desfazer-ultima" onClick={desfazerUltima}>
-              <Icone n="desfazer" t={17} />Desfazer: {descricaoUltima}
-            </button>
           )}
+
+          {etapasCurral.length > 1 && (lidos.length === 0 || trocarEtapa ? (
+            <div className="c2-etapas">
+              <Abas itens={etapasCurral.map((e) => ({ id: e.k, nome: e.nome }))} valor={etapa} mudar={(k) => { setEtapa(k); setTrocarEtapa(false); }} />
+            </div>
+          ) : (
+            <button type="button" className="c2-chip-etapa" onClick={() => setTrocarEtapa(true)}>
+              Passando os animais {nomeEtapa} · <u>trocar</u>
+            </button>
+          ))}
+
+          {etapa === "iatf" && (
+            <div className="c2-config">
+              <button type="button" className="c2-config-topo" onClick={() => setVerConfig(!verConfig)} aria-expanded={verConfig}>
+                <span>Touro: <b>{touro.trim() || "não escolhido"}</b>{inseminador.trim() ? <> · Inseminador: <b>{inseminador}</b></> : ""}</span>
+                <span className="c2-config-seta">{verConfig ? "fechar" : "trocar"}</span>
+              </button>
+              {verConfig && (
+                <div className="c2-config-corpo">
+                  {tourosUsados.length > 0 && (
+                    <div className="c2-chips">
+                      {tourosUsados.map((t) => (
+                        <button type="button" key={t} className={"c2-chip" + (touro === t ? " on" : "")} onClick={() => setTouro(t)}>
+                          {t}{contaTouro[t] ? <small> {contaTouro[t]}</small> : null}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="dupla">
+                    <div className="campo">
+                      <label htmlFor="c2-touro">Touro desta rodada</label>
+                      <input id="c2-touro" value={touro} onChange={(e) => setTouro(e.target.value)} placeholder="ex.: Camarada FIV" />
+                    </div>
+                    <div className="campo">
+                      <label htmlFor="c2-ins">Inseminador</label>
+                      <input id="c2-ins" value={inseminador} onChange={(e) => setInseminador(e.target.value)} placeholder="opcional" />
+                    </div>
+                  </div>
+                  <p className="aviso" style={{ marginTop: 0 }}>Toda vaca que passar entra com esse touro. Trocou de partida, troca aqui e segue.</p>
+                  <button type="button" className="mini" onClick={() => setVerConfig(false)}>Pronto</button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {etapa === "dg" && (
+            <div className="c2-placar-dg">
+              <div><span className="c2-rot">Prenhez agora</span><b className="c2-taxa">{pctTxt(txDg)}</b></div>
+              <div className="c2-pv"><b className="bom-texto">{pr}</b><span>prenhas</span></div>
+              <div className="c2-pv"><b className="ruim-texto">{vz}</b><span>vazias</span></div>
+              {semRes > 0 && <div className="c2-pv"><b>{semRes}</b><span>sem resultado</span></div>}
+            </div>
+          )}
+
+          {ultimo && (
+            <div className={"c2-ultimo " + ultimo.tipo + (ultimo.resultado ? " r-" + ultimo.resultado : "")} aria-live="polite">
+              <div className="c2-ultimo-topo">
+                <button type="button" className="c2-ultimo-n" onClick={() => animalDe(ultimo.n) && setFichaN(ultimo.n)}>{ultimo.n}</button>
+                <div className="c2-ultimo-txt">
+                  <b>{ultimo.resultado ? (ultimo.resultado === "prenha" ? "PRENHA" : "VAZIA") : ultimo.tipo === "estranha" ? "DE FORA" : ultimo.tipo === "repetida" ? "REPETIDA" : "CONFERE"}</b>
+                  <span>{ultimo.msg}{ultimo.corrigido ? ` (digitado ${ultimo.corrigido})` : ""}</span>
+                </div>
+              </div>
+
+              {infoUltimo && infoUltimo.a && (
+                <div className="c2-ultimo-info">
+                  {varios && infoUltimo.l && <span>{infoUltimo.l.codigo}</span>}
+                  {infoUltimo.l && <span>{ehPrenhas(infoUltimo.l) ? "lote de prenhas" : catDe(infoUltimo.l) === "novilha" ? "novilha" : "vaca"}</span>}
+                  {infoUltimo.ia && <span>IA {curto(infoUltimo.ia)}{infoUltimo.a.touro ? ` · ${infoUltimo.a.touro}` : ""}</span>}
+                  {etapa === "dg" && infoUltimo.dias !== null && <span>{infoUltimo.dias} dias de IA</span>}
+                  {infoUltimo.vaziasAntes > 0 && <span className="alerta">já deu vazia {infoUltimo.vaziasAntes}x</span>}
+                  {infoUltimo.a.obs && <span className="obs">⚠ {infoUltimo.a.obs}</span>}
+                </div>
+              )}
+
+              {ultimo.tipo === "estranha" && (
+                <div className="c2-ultimo-acoes">
+                  {varios && (
+                    <select className="incluir-em" aria-label="Incluir em qual lote" value={incluirEm} onChange={(e) => setIncluirEm(e.target.value)}>
+                      {lotes.map((l) => <option key={l.id} value={l.id}>incluir no {l.codigo}</option>)}
+                    </select>
+                  )}
+                  {etapa === "dg" ? (
+                    <div className="botoes-grandes">
+                      <button type="button" className={"claro texto-bom" + (ultimo.resultadoPedido === "prenha" ? " sugerido" : "")} onClick={() => incluir(ultimo.n, "prenha")}>Incluir prenha</button>
+                      <button type="button" className={"ruim borda-clara" + (ultimo.resultadoPedido === "vazia" ? " sugerido" : "")} onClick={() => incluir(ultimo.n, "vazia")}>Incluir vazia</button>
+                    </div>
+                  ) : (
+                    <button type="button" className="mini claro" onClick={() => incluir(ultimo.n, "")}>
+                      Incluir no {(lotes.find((l) => l.id === incluirEm) || principal).codigo}
+                    </button>
+                  )}
+                  <button type="button" className="mini claro" onClick={() => { voltar(ultimo.n); }}>Foi engano, tirar da lista</button>
+                </div>
+              )}
+
+              {ultimo.tipo === "repetida" && (
+                <div className="c2-ultimo-acoes">
+                  {ultimo.trocarPara && animalDe(ultimo.n) && (
+                    <button type="button" className="mini claro" onClick={() => darResultado(ultimo.n, ultimo.trocarPara)}>Trocar para {ultimo.trocarPara}</button>
+                  )}
+                  {animalDe(ultimo.n) && <button type="button" className="mini claro" onClick={() => setFichaN(ultimo.n)}>Ver ficha</button>}
+                </div>
+              )}
+
+              {ultimo.tipo === "ok" && (
+                <div className="c2-ultimo-acoes">
+                  {etapa === "dg" && (
+                    <div className="botoes-grandes">
+                      <button type="button" className={"claro texto-bom" + (ultimo.resultado === "prenha" ? " sugerido" : "")} onClick={() => darResultado(ultimo.n, "prenha")}>{ultimo.resultado === "prenha" ? "✓ " : ""}Prenha</button>
+                      <button type="button" className={"ruim borda-clara" + (ultimo.resultado === "vazia" ? " sugerido" : "")} onClick={() => darResultado(ultimo.n, "vazia")}>{ultimo.resultado === "vazia" ? "✓ " : ""}Vazia</button>
+                    </div>
+                  )}
+                  <div className="c2-notas uma-linha">
+                    {(NOTAS_RAPIDAS[etapa] || []).map((t) => (
+                      <button type="button" key={t} className="c2-nota" onClick={() => anotar(ultimo.n, t)}>+ {t}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="c2-visor">
+            <input
+              ref={campo}
+              className="c2-numero"
+              value={txt}
+              readOnly={teclado === "grande"}
+              inputMode={teclado === "grande" ? "none" : letras ? "text" : "numeric"}
+              autoCapitalize="characters"
+              autoComplete="off"
+              aria-label="Número do animal"
+              placeholder="número da vaca"
+              autoFocus={teclado === "celular"}
+              onChange={(e) => setTxt(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") passarSimples(); }}
+            />
+            {txt && <button type="button" className="c2-limpar" onClick={() => setTxt("")} aria-label="Limpar número">×</button>}
+          </div>
+
+          {sugestoes.length > 0 && (
+            <div className="c2-sugestoes" aria-label="Números parecidos que ainda não passaram">
+              {sugestoes.map((n) => (
+                <button type="button" key={n} className="c2-chip" onClick={() => { setTxt(n); }}>{n}</button>
+              ))}
+            </div>
+          )}
+
+          {teclado === "celular" && (
+            <div className="c2-acoes-celular">
+              {etapa === "dg" ? (
+                <>
+                  <button type="button" className="c2-botao-p" onClick={() => passarComResultado("prenha")}>Prenha</button>
+                  <button type="button" className="c2-botao-v" onClick={() => passarComResultado("vazia")}>Vazia</button>
+                  <button type="button" className="fantasma" onClick={passarSimples}>Só passar</button>
+                </>
+              ) : (
+                <button type="button" className="c2-botao-passar" onClick={passarSimples}>{acaoPrincipal}</button>
+              )}
+              <button type="button" className="fantasma" onClick={() => { setLetras(!letras); focar(); }} aria-label={letras ? "Teclado de números" : "Teclado com letras"}>{letras ? "123" : "ABC"}</button>
+            </div>
+          )}
+
+          <div className="c2-ferramentas">
+            {acoes.length > 0 && (
+              <button type="button" className="fantasma mini" onClick={desfazerUltima}><Icone n="desfazer" t={15} />Desfazer: {descricaoUltima}</button>
+            )}
+            <button type="button" className="fantasma mini" onClick={() => { setTeclado(teclado === "grande" ? "celular" : "grande"); setLetras(false); }}>
+              {teclado === "grande" ? "Usar teclado do celular" : "Usar teclado grande"}
+            </button>
+            <button type="button" className="fantasma mini" onClick={() => setSom(!som)} aria-pressed={som}>{som ? "Som ligado" : "Som desligado"}</button>
+          </div>
+
         </div>
 
-        {ultimo && (
-          <div className={"ultimo " + ultimo.tipo} aria-live="polite">
-            <button type="button" className="ultimo-n" onClick={() => loteDe(ultimo.n) && setFichaN(ultimo.n)}>{ultimo.n}</button>
-            <div className="m">{ultimo.msg}</div>
-            {ultimo.tipo === "estranha" && (
-              <>
-                {varios && (
-                  <select className="incluir-em" aria-label="Incluir em qual lote" value={incluirEm} onChange={(e) => setIncluirEm(e.target.value)}>
-                    {lotes.map((l) => <option key={l.id} value={l.id}>incluir no {l.codigo}</option>)}
-                  </select>
-                )}
-                {etapa === "dg" ? (
-                  <div className="botoes-grandes">
-                    <button type="button" className="claro texto-bom" onClick={() => incluir(ultimo.n, "prenha")}>Prenha</button>
-                    <button type="button" className="ruim borda-clara" onClick={() => incluir(ultimo.n, "vazia")}>Vazia</button>
-                    <button type="button" className="claro" onClick={() => incluir(ultimo.n, "")}>Só incluir</button>
-                  </div>
-                ) : (
-                  <button type="button" className="mini claro" onClick={() => incluir(ultimo.n, "")}>
-                    Incluir no {(lotes.find((l) => l.id === incluirEm) || principal).codigo}
-                  </button>
-                )}
-              </>
-            )}
-            {ultimo.tipo === "ok" && etapa === "dg" && (
-              <div className="botoes-grandes">
-                <button type="button" className="claro texto-bom" onClick={() => darResultado(ultimo.n, "prenha")}>Prenha</button>
-                <button type="button" className="ruim borda-clara" onClick={() => darResultado(ultimo.n, "vazia")}>Vazia</button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {fichaN && (
-          <div className="ficha ficha-curral">
-            <div className="ficha-topo">
-              <div>
-                <h3>Vaca {fichaN}</h3>
-                <p className="sub">{fichaLote ? `no ${fichaLote.codigo}` : "fora dos lotes"}</p>
-              </div>
-              <button type="button" className="fantasma mini" onClick={() => { setFichaN(null); focar(); }}>Fechar</button>
-            </div>
-            {ficha(fichaN, d).map((h, i) => (
-              <p key={i} className="hist ficha-linha"><LinhaFicha h={h} cfg={d.cfg} /></p>
+        <section className="c2-listas">
+          <div className="c2-abas">
+            {[
+              { id: "passaram", nome: "Passaram", n: lidos.length },
+              { id: "faltam", nome: "Faltam", n: faltam.length },
+              { id: "fora", nome: "De fora", n: estranhas.length },
+              { id: "tiradas", nome: "Tiradas", n: tirados.length },
+            ].map((x) => (
+              <button type="button" key={x.id} className={"c2-aba" + (aba === x.id ? " on" : "")} onClick={() => { setAba(x.id); setAcaoN(null); }}>
+                {x.nome} <span>{x.n}</span>
+              </button>
             ))}
-            {fichaLote && (
-              <>
-                <ObsAnimal key={"o" + fichaN} lote={fichaLote} numero={fichaN}
-                  mudar={(fn) => mudarLotes((l) => (l.id === fichaLote.id ? fn(l) : l))} />
-                {etapa === "dg" && (
-                  <div className="botoes">
-                    <button type="button" className="mini bom" onClick={() => darResultado(fichaN, "prenha")}>Prenha</button>
-                    <button type="button" className="mini ruim" onClick={() => darResultado(fichaN, "vazia")}>Vazia</button>
+          </div>
+          {(aba === "passaram" || aba === "faltam") && (lidos.length > 8 || faltam.length > 8) && (
+            <input className="c2-busca" type="search" inputMode="text" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="procurar número na lista" aria-label="Procurar número na lista" />
+          )}
+
+          {aba === "passaram" && (
+            <div className="c2-lista">
+              {lidos.length === 0 && <p className="vazio">Ninguém passou ainda.</p>}
+              {lidos.filter((x) => filtroBusca(x.n)).map((x) => {
+                const a = animalDe(x.n);
+                const l = x.loteId ? lotes.find((y) => y.id === x.loteId) : null;
+                const s = a ? a.s || "" : "";
+                return (
+                  <div className={"c2-linha" + (x.tipo === "estranha" ? " de-fora" : "")} key={x.n}>
+                    <button type="button" className={"animal " + chipSit(s)} onClick={() => (a ? setFichaN(x.n) : setUltimo({ n: x.n, tipo: "estranha", msg: "não é deste lote" }))}>{x.n}</button>
+                    <span className="c2-linha-info">
+                      {x.tipo === "estranha" ? "de fora, não incluída"
+                        : [varios && l ? l.codigo : "", x.tipo === "incluida" ? "incluída agora" : "", etapa === "dg" ? SITUACAO[s] : etapa === "iatf" && a && a.touro ? a.touro : "conferida", x.hora ? x.hora.slice(11, 16) : ""].filter(Boolean).join(" · ")}
+                      {a && a.obs ? <span className="passou-obs"> · {a.obs}</span> : null}
+                    </span>
+                    {etapa === "dg" && a && (
+                      <span className="pv">
+                        <button type="button" className={"mini" + (s === "prenha" ? " bom" : " fantasma")} aria-label={`${x.n} prenha`} onClick={() => darResultado(x.n, "prenha")}>P</button>
+                        <button type="button" className={"mini" + (s === "vazia" ? " ruim" : " fantasma")} aria-label={`${x.n} vazia`} onClick={() => darResultado(x.n, "vazia")}>V</button>
+                      </span>
+                    )}
+                    <button type="button" className="fantasma mini" onClick={() => voltar(x.n)} title="Tira da lista e desfaz o que mudou">Voltar</button>
                   </div>
-                )}
-                <TrocaNumero key={"t" + fichaN} d={d} loteId={fichaLote.id} numero={fichaN}
-                  trocar={(loteId, de, para, todos) => {
-                    const r = trocarNumero(loteId, de, para, todos);
-                    if (!r) renomearNaLista(de, String(para).trim());
-                    return r;
-                  }} />
+                );
+              })}
+            </div>
+          )}
+
+          {aba === "faltam" && (
+            <div className="c2-lista">
+              {faltam.length === 0 && <p className="vazio bom-texto">Todos passaram.</p>}
+              {acaoN && (
+                <div className="c2-acao-n">
+                  <b>{acaoN}</b> <span>{(loteDe(acaoN) || {}).codigo}</span>
+                  <div className="botoes">
+                    {etapa === "dg" ? (
+                      <>
+                        <button type="button" className="mini bom" onClick={() => passarComResultado("prenha", acaoN)}>Passar prenha</button>
+                        <button type="button" className="mini ruim" onClick={() => passarComResultado("vazia", acaoN)}>Passar vazia</button>
+                      </>
+                    ) : (
+                      <button type="button" className="mini" onClick={() => { passar(acaoN); sinal("ok"); }}>Passar agora</button>
+                    )}
+                    <button type="button" className="fantasma mini" onClick={() => setFichaN(acaoN)}>Ficha</button>
+                    <button type="button" className="fantasma mini perigo" onClick={() => tirar(acaoN)}>Tirar do lote</button>
+                    <button type="button" className="fantasma mini" onClick={() => setAcaoN(null)}>×</button>
+                  </div>
+                </div>
+              )}
+              <div className="animais">
+                {faltam.filter(filtroBusca).map((n) => (
+                  <button type="button" key={n} className={"animal" + (acaoN === n ? " sel" : "")} onClick={() => setAcaoN(acaoN === n ? null : n)}>{n}</button>
+                ))}
+              </div>
+              {faltam.length > 0 && <p className="aviso">Toque no número para passar, ver a ficha ou tirar do lote.</p>}
+            </div>
+          )}
+
+          {aba === "fora" && (
+            <div className="c2-lista">
+              {estranhas.length === 0 && <p className="vazio">Nenhum animal de fora.</p>}
+              {estranhas.map((x) => (
+                <div className="c2-linha de-fora" key={x.n}>
+                  <span className="animal vazia">{x.n}</span>
+                  <span className="c2-linha-info">passou e não é do lote</span>
+                  <button type="button" className="fantasma mini" onClick={() => setUltimo({ n: x.n, tipo: "estranha", msg: "não é deste lote" })}>Incluir</button>
+                  <button type="button" className="fantasma mini" onClick={() => voltar(x.n)}>Tirar da lista</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {aba === "tiradas" && (
+            <div className="c2-lista">
+              {tirados.length === 0 && <p className="vazio">Nenhum animal tirado do lote nesta conferência.</p>}
+              {tirados.map((t) => (
+                <div className="c2-linha" key={t.n}>
+                  <span className="animal fora">{t.n}</span>
+                  <span className="c2-linha-info">saiu do {(d.lotes.find((l) => l.id === t.loteId) || {}).codigo}</span>
+                  <button type="button" className="fantasma mini" onClick={() => devolver(t.n)}>Devolver ao lote</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="c2-fim">
+            <button type="button" className="fantasma perigo mini" onClick={descartar}>Descartar conferência</button>
+            <p className="aviso">A seta no topo sai e guarda a conferência neste aparelho para continuar depois.</p>
+          </div>
+        </section>
+      </div>
+
+      {teclado === "grande" && (
+        <div className="c2-teclado" role="group" aria-label="Teclado">
+          <div className="c2-teclas">
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((t) => (
+              <button type="button" key={t} className="c2-tecla" onClick={() => tecla(t)}>{t}</button>
+            ))}
+            <button type="button" className="c2-tecla c2-tecla-menor" onClick={() => { setTeclado("celular"); setLetras(true); setTimeout(() => campo.current && campo.current.focus(), 50); }}>ABC</button>
+            <button type="button" className="c2-tecla" onClick={() => tecla("0")}>0</button>
+            <button type="button" className="c2-tecla c2-tecla-menor" onClick={() => tecla("apagar")} aria-label="Apagar">⌫</button>
+          </div>
+          <div className="c2-teclado-acoes">
+            {etapa === "dg" ? (
+              <>
+                <button type="button" className="c2-botao-p" onClick={() => passarComResultado("prenha")}>PRENHA</button>
+                <button type="button" className="c2-botao-v" onClick={() => passarComResultado("vazia")}>VAZIA</button>
+                <button type="button" className="c2-botao-so" onClick={passarSimples}>Só passar</button>
               </>
+            ) : (
+              <button type="button" className="c2-botao-passar" onClick={passarSimples}>{acaoPrincipal}</button>
             )}
           </div>
-        )}
+        </div>
+      )}
 
-        {lidos.length > 0 && (
-          <section className="cartao" style={{ marginTop: 16 }}>
-            <button type="button" className="dobra" onClick={() => setVerLista(!verLista)} aria-expanded={verLista}>
-              <span>Já passaram <span className="contador">{lidos.length}</span></span>
-              <span className="seta">{verLista ? "esconder" : "mostrar"}</span>
-            </button>
-            {verLista && (
-              <div className="passaram">
-                {lidos.map((x) => {
-                  const a = animalDe(x.n);
-                  const l = x.loteId ? lotes.find((y) => y.id === x.loteId) : null;
-                  const s = a ? a.s || "" : "";
-                  return (
-                    <div className={"passou-linha" + (x.tipo === "estranha" ? " de-fora" : "")} key={x.n}>
-                      <button type="button" className={"animal " + chipSit(s)} onClick={() => a && setFichaN(x.n)}>{x.n}</button>
-                      <span className="passou-info">
-                        {x.tipo === "estranha" ? "de fora, não foi incluída"
-                          : `${varios && l ? l.codigo + " · " : ""}${x.tipo === "incluida" ? "incluída agora · " : ""}${etapa === "dg" ? SITUACAO[s] : etapa === "iatf" && a && a.touro ? a.touro : "conferida"}`}
-                        {a && a.obs ? <span className="passou-obs"> · {a.obs}</span> : null}
-                      </span>
-                      {etapa === "dg" && a && (
-                        <span className="pv">
-                          <button type="button" className={"mini" + (s === "prenha" ? " bom" : " fantasma")} aria-label={`${x.n} prenha`} onClick={() => darResultado(x.n, "prenha")}>P</button>
-                          <button type="button" className={"mini" + (s === "vazia" ? " ruim" : " fantasma")} aria-label={`${x.n} vazia`} onClick={() => darResultado(x.n, "vazia")}>V</button>
-                        </span>
-                      )}
-                      <button type="button" className="fantasma mini" onClick={() => voltar(x.n)} title="Tira da lista e desfaz o que mudou">Voltar</button>
-                    </div>
-                  );
+      {fichaN && (() => {
+        const info = infoDe(fichaN);
+        return (
+          <div className="c2-folha-fundo" onClick={() => setFichaN(null)}>
+            <div className="c2-folha" role="dialog" aria-label={`Ficha da vaca ${fichaN}`} onClick={(e) => e.stopPropagation()}>
+              <div className="ficha-topo">
+                <div>
+                  <h3>Vaca {fichaN}</h3>
+                  <p className="sub">{info.l ? `no ${info.l.codigo}` : "fora dos lotes"} · {info.passagens} passagem(ns)</p>
+                </div>
+                <button type="button" className="fantasma mini" onClick={() => { setFichaN(null); focar(); }}>Fechar</button>
+              </div>
+              <div className="c2-ultimo-info claro">
+                {info.ia && <span>IA {curto(info.ia)}{info.a && info.a.touro ? ` · ${info.a.touro}` : ""}</span>}
+                {info.dias !== null && <span>{info.dias} dias de IA</span>}
+                {info.a && info.a.inseminador && <span>{info.a.inseminador}</span>}
+                {info.vaziasAntes > 0 && <span className="alerta">já deu vazia {info.vaziasAntes}x</span>}
+              </div>
+              {info.l && etapa === "dg" && (
+                <div className="botoes" style={{ marginTop: 10 }}>
+                  <button type="button" className={"mini" + (info.a && info.a.s === "prenha" ? " bom" : " fantasma")} onClick={() => darResultado(fichaN, "prenha")}>Prenha</button>
+                  <button type="button" className={"mini" + (info.a && info.a.s === "vazia" ? " ruim" : " fantasma")} onClick={() => darResultado(fichaN, "vazia")}>Vazia</button>
+                </div>
+              )}
+              {info.l && (
+                <>
+                  <div className="c2-notas" style={{ marginTop: 10 }}>
+                    {(NOTAS_RAPIDAS[etapa] || []).map((t) => (
+                      <button type="button" key={t} className="c2-nota escura" onClick={() => anotar(fichaN, t)}>+ {t}</button>
+                    ))}
+                  </div>
+                  <ObsAnimal key={"o" + fichaN + (info.a ? info.a.obs : "")} lote={info.l} numero={fichaN}
+                    mudar={(fn) => mudarLotes((l) => (l.id === info.l.id ? fn(l) : l))} />
+                  <TrocaNumero key={"t" + fichaN} d={d} loteId={info.l.id} numero={fichaN}
+                    trocar={(loteId, de, para, todos) => {
+                      const r = trocarNumero(loteId, de, para, todos);
+                      if (!r) renomearNaLista(de, String(para).trim());
+                      return r;
+                    }} />
+                </>
+              )}
+              <h4 className="c2-folha-sub">Histórico</h4>
+              {ficha(fichaN, d).map((h, i) => (
+                <p key={i} className="hist ficha-linha"><LinhaFicha h={h} cfg={d.cfg} /></p>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
+      {resumo && (
+        <div className="c2-folha-fundo" onClick={() => setResumo(false)}>
+          <div className="c2-folha" role="dialog" aria-label="Encerrar a conferência" onClick={(e) => e.stopPropagation()}>
+            <h3>Encerrar a conferência</h3>
+            <p className="sub" style={{ marginTop: 2 }}>{lotes.map((l) => l.codigo).join(" + ")} · {etapaAtual.nome}</p>
+            <div className="c2-resumo-nums">
+              <div><b>{passou.length}</b><span>conferidas de {nomes.length}</span></div>
+              <div className={faltam.length ? "ruim" : "bom"}><b>{faltam.length}</b><span>faltaram</span></div>
+              {etapa === "dg" && <div className="bom"><b>{pctTxt(txDg)}</b><span>{pr} prenhas · {vz} vazias</span></div>}
+              {inicio && <div><b>{fmtMin(minutosPassados)}</b><span>{porHora ? `${porHora} por hora` : "de manejo"}</span></div>}
+            </div>
+            {varios && (
+              <div className="c2-resumo-lotes">
+                {lotes.map((l) => {
+                  const ns = l.animais.filter((a) => a.s !== "fora").map((a) => a.n);
+                  const ok = ns.filter((n) => okN.includes(n)).length;
+                  return <p key={l.id} className="hist"><b>{l.codigo}</b>: {ok} de {ns.length} conferidas</p>;
                 })}
               </div>
             )}
-          </section>
-        )}
-
-        {faltam.length > 0 && (
-          <section className="cartao">
-            <h2>Ainda não passaram <span className="contador">{faltam.length}</span></h2>
-            <div className="animais">
-              {faltam.map((n) => (
-                <button type="button" key={n} className="animal" onClick={() => { if (window.confirm(`Tirar a ${n} do lote? Dá para devolver depois.`)) tirar(n); }}
-                  title="Toque para tirar do lote">{n}</button>
-              ))}
+            {faltam.length > 0 && (
+              <>
+                <p className="hist"><b>Não passaram:</b> {faltam.slice(0, 40).join(", ")}{faltam.length > 40 ? ` e mais ${faltam.length - 40}` : ""}</p>
+                <label className="marcador">
+                  <input type="checkbox" checked={marcarFora} onChange={(e) => setMarcarFora(e.target.checked)} />
+                  Marcar as {faltam.length} que não passaram como fora do lote
+                </label>
+              </>
+            )}
+            {etapa === "dg" && (
+              <label className="marcador">
+                <input type="checkbox" checked={abrirRelatorio} onChange={(e) => setAbrirRelatorio(e.target.checked)} />
+                Abrir o relatório do toque depois de salvar
+              </label>
+            )}
+            <div className="botoes" style={{ marginTop: 14 }}>
+              <button type="button" onClick={encerrar}>Salvar e encerrar</button>
+              <button type="button" className="fantasma" onClick={() => setResumo(false)}>Continuar conferindo</button>
             </div>
-            <p className="aviso">Se a vaca não está mais no lote, toque no número para tirar. Dá para devolver logo abaixo.</p>
-          </section>
-        )}
-
-        {tirados.length > 0 && (
-          <section className="cartao">
-            <h2>Tiradas do lote agora <span className="contador">{tirados.length}</span></h2>
-            {tirados.map((t) => (
-              <div className="linha-lista" key={t.n}>
-                <span className="linha-nome">{t.n}</span>
-                <span className="linha-info">saiu do {(d.lotes.find((l) => l.id === t.loteId) || {}).codigo}</span>
-                <button type="button" className="fantasma mini" onClick={() => devolver(t.n)}>Devolver ao lote</button>
-              </div>
-            ))}
-          </section>
-        )}
-
-        {estranhas.length > 0 && (
-          <section className="cartao">
-            <h2>Passaram e não são do lote</h2>
-            <div className="animais">
-              {estranhas.map((x) => (
-                <button type="button" key={x.n} className="animal vazia" onClick={() => setUltimo({ n: x.n, tipo: "estranha", msg: "não é deste lote" })}
-                  title="Toque para incluir">{x.n}</button>
-              ))}
-            </div>
-            <p className="aviso">Toque no número para incluir{etapa === "dg" ? " com o resultado do toque" : ""}.</p>
-          </section>
-        )}
-
-        <div className="botoes" style={{ marginTop: 16 }}>
-          <button type="button" onClick={encerrar} disabled={!lidos.length}>Encerrar e salvar</button>
-          <button type="button" className="fantasma perigo" onClick={descartar}>Descartar conferência</button>
+            <p className="aviso">Salvar guarda a conferência{soPrenhas ? "" : " e marca a etapa como feita hoje"}.</p>
+          </div>
         </div>
-        <p className="aviso">
-          Encerrar guarda a conferência{soPrenhas ? "" : " e marca a etapa como feita hoje"}. Sair no topo deixa a conferência
-          guardada neste aparelho para continuar depois.
-        </p>
-      </div>
+      )}
     </div>
   );
 }
