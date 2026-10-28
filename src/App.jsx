@@ -108,7 +108,7 @@ const proximaEtapa = (lote) => ETAPAS.find((e) => !lote.datas[e.k].feito) || nul
    protocolado, desconta estoque e entra na taxa de prenhez. As prenhas e o refugo só estão
    no lote, junto no pasto, e ninguém mexe nelas. */
 const GRUPOS = [
-  { k: "protocolo", nome: "Para protocolar", curto: "Protocolo", uma: "do protocolo", acao: "fazer", cor: "var(--e-d0)" },
+  { k: "protocolo", nome: "IATF", curto: "IATF", uma: "da IATF", acao: "fazer", cor: "var(--e-d0)" },
   { k: "prenha", nome: "Prenhas no lote", curto: "Prenhas", uma: "prenha do lote", acao: "não mexer", cor: "var(--bom)" },
   { k: "refugo", nome: "Refugo", curto: "Refugo", uma: "refugo", acao: "não mexer", cor: "var(--tinta-3)" },
 ];
@@ -1613,7 +1613,7 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
             <h2>Animais <span className="contador">{totalLote(lote)} no lote</span></h2>
             {(semNumeros(lote) || lote.animais.length === 0) && (
               <div className="campo">
-                <label htmlFor="cabecas">Cabeças para protocolar sem número lançado</label>
+                <label htmlFor="cabecas">Cabeças da IATF sem número lançado</label>
                 <input id="cabecas" inputMode="numeric" value={cabecas} placeholder="ex.: 50"
                   onChange={(e) => setCabecas(e.target.value)}
                   onBlur={() => {
@@ -1988,13 +1988,13 @@ function CartaoPrenhas({ l, d, faz, marcado, marcar }) {
   );
 }
 
-/* quantas para protocolar, em destaque, e o total do lote com prenhas e refugo */
+/* quantas da IATF, em destaque, e o total do lote com prenhas e refugo */
 function ContagemLote({ l, grande }) {
   const p = cab(l), pr = qtdGrupo(l, "prenha"), rf = qtdGrupo(l, "refugo"), tot = totalLote(l);
   const cat = catDe(l) === "novilha" ? "novilhas" : "vacas";
   return (
     <div className={"contagem" + (grande ? " grande" : "")}>
-      <span className="contagem-prot"><b>{p}</b> {ehPrenhas(l) ? "prenhas" : `${cat} para protocolar`}</span>
+      <span className="contagem-prot"><b>{p}</b> {ehPrenhas(l) ? "prenhas" : `${cat} na IATF`}</span>
       {(pr > 0 || rf > 0) && (
         <span className="contagem-total">
           <b>{tot}</b> no lote
@@ -2531,7 +2531,7 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
                 <div className="c2-ultimo-txt">
                   <b>{ultimo.grupo === "prenha" ? "PRENHA DO LOTE" : ultimo.grupo === "refugo" ? "REFUGO"
                     : ultimo.resultado ? (ultimo.resultado === "prenha" ? "PRENHA" : "VAZIA")
-                    : ultimo.tipo === "estranha" ? "DE FORA" : ultimo.tipo === "repetida" ? "REPETIDA" : temOutros ? "PROTOCOLO" : "CONFERE"}</b>
+                    : ultimo.tipo === "estranha" ? "DE FORA" : ultimo.tipo === "repetida" ? "REPETIDA" : temOutros ? "IATF" : "CONFERE"}</b>
                   <span>{ultimo.msg}{ultimo.corrigido ? ` (digitado ${ultimo.corrigido})` : ""}</span>
                 </div>
               </div>
@@ -2652,7 +2652,7 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
           <div className="c2-abas">
             {[
               { id: "passaram", nome: "Passaram", n: lidos.length },
-              { id: "faltam", nome: temOutros ? "Protocolo" : "Faltam", n: temOutros ? `${nomes.length - faltam.length}/${nomes.length}` : faltam.length },
+              { id: "faltam", nome: temOutros ? "IATF" : "Faltam", n: temOutros ? `${nomes.length - faltam.length}/${nomes.length}` : faltam.length },
               ...(nomesPrenha.length ? [{ id: "g-prenha", nome: "Prenhas", n: `${nomesPrenha.length - faltamPrenha.length}/${nomesPrenha.length}`, cls: "c2-g-prenha" }] : []),
               ...(nomesRefugo.length ? [{ id: "g-refugo", nome: "Refugo", n: `${nomesRefugo.length - faltamRefugo.length}/${nomesRefugo.length}`, cls: "c2-g-refugo" }] : []),
               { id: "fora", nome: "De fora", n: estranhas.length },
@@ -2887,7 +2887,7 @@ function Curral({ loteIds, d, mudarLotes, trocarNumero, fechar }) {
             <h3>Encerrar a conferência</h3>
             <p className="sub" style={{ marginTop: 2 }}>{lotes.map((l) => l.codigo).join(" + ")} · {etapaAtual.nome}</p>
             <div className="c2-resumo-nums">
-              <div><b>{passouProt.length}</b><span>{temOutros ? "do protocolo" : "conferidas"} de {nomes.length}</span></div>
+              <div><b>{passouProt.length}</b><span>{temOutros ? "da IATF" : "conferidas"} de {nomes.length}</span></div>
               <div className={faltam.length ? "ruim" : "bom"}><b>{faltam.length}</b><span>faltaram</span></div>
               {nomesPrenha.length > 0 && <div><b>{nomesPrenha.length - faltamPrenha.length}<small>/{nomesPrenha.length}</small></b><span>prenhas do lote passaram</span></div>}
               {nomesRefugo.length > 0 && <div><b>{nomesRefugo.length - faltamRefugo.length}<small>/{nomesRefugo.length}</small></b><span>refugo passou</span></div>}
@@ -3002,7 +3002,7 @@ function NovoLote({ d, herdar, projecao, criar }) {
   };
 
   const textoGrupo = {
-    protocolo: "Vacas que vão passar pelo protocolo de IATF. Só elas contam como protocoladas.",
+    protocolo: "Vacas que vão para a IATF: recebem implante e passam pelo protocolo. Só elas entram na taxa de prenhez.",
     prenha: "Já estão prenhas e só estão no lote, junto no pasto. Ninguém mexe nelas.",
     refugo: "Vazias de descarte que estão no lote. Não recebem protocolo.",
   };
@@ -3017,7 +3017,7 @@ function NovoLote({ d, herdar, projecao, criar }) {
           <p className="sub">
             {herdar ? `Vazias do ${herdar.codigo}, juntadas para protocolar de novo.`
               : pj ? `Da projeção: ${pj.descricao || pj.qtd + " animais"}. Ao criar, ela sai da lista de projeções.`
-                : "Separe quem vai ser protocolada, quem já está prenha e o refugo que fica no lote."}
+                : "Separe as vacas da IATF, as que já estão prenhas e o refugo que fica no lote."}
           </p>
         </div>
       </div>
@@ -3136,7 +3136,7 @@ function NovoLote({ d, herdar, projecao, criar }) {
             <p className="sub" style={{ marginTop: 0 }}>{(d.fazendas.find((f) => f.id === fazendaId) || {}).nome} · {categoria === "novilha" ? "Novilhas" : "Vacas"}{pasto.trim() ? ` · ${pasto.trim()}` : ""}</p>
             <div className="nl-destaque">
               <span className="nl-destaque-n">{qtd("protocolo")}</span>
-              <span>para protocolar</span>
+              <span>na IATF</span>
             </div>
             <div className="nl-total"><b>{total}</b> cabeças no lote</div>
             {total > 0 && (
@@ -3166,13 +3166,13 @@ function NovoLote({ d, herdar, projecao, criar }) {
               <button type="button" className="largo grande" onClick={enviar} disabled={!pode}>Criar {codigo}</button>
               <button type="button" className="fantasma largo" onClick={() => window.history.back()}>Cancelar</button>
             </div>
-            {!qtd("protocolo") && <p className="aviso">Coloque pelo menos uma vaca para protocolar.</p>}
+            {!qtd("protocolo") && <p className="aviso">Coloque pelo menos uma vaca na IATF.</p>}
           </div>
         </aside>
       </div>
 
       <div className="nl-barra-cel">
-        <div><b>{qtd("protocolo")}</b> para protocolar · {total} no lote</div>
+        <div><b>{qtd("protocolo")}</b> na IATF · {total} no lote</div>
         <button type="button" onClick={enviar} disabled={!pode}>Criar</button>
       </div>
     </div>
@@ -5689,7 +5689,7 @@ function montarPlanilhasFases(d, faz, { fazenda, de, ate }) {
   };
   const base = (l) => [faz(l.fazendaId).nome, l.codigo, catDe(l) === "novilha" ? "Novilha" : "Vaca"];
 
-  const resumo = [["Fazenda", "Lote", "Categoria", "Local", "Para protocolar", "Prenhas no lote", "Refugo", "Total no lote", "Escore", "Protocolo (D0)", "Situação", "Retirada", "Situação", "Inseminação", "Situação", "Toque", "Situação", "Touro", "Prenhas", "Vazias", "Taxa de prenhez (%)", "Observação"]];
+  const resumo = [["Fazenda", "Lote", "Categoria", "Local", "IATF", "Prenhas no lote", "Refugo", "Total no lote", "Escore", "Protocolo (D0)", "Situação", "Retirada", "Situação", "Inseminação", "Situação", "Toque", "Situação", "Touro", "Prenhas", "Vazias", "Taxa de prenhez (%)", "Observação"]];
   lotes.forEach((l) => {
     const r = resultado(l);
     resumo.push([
@@ -5793,11 +5793,11 @@ function montarPlanilhaLote(d, faz, l) {
 
   cheia("FABRO · CONTROLE DE LOTES", "marca", 16);
   cheia(`Lote ${l.codigo}`, "titulo", 36);
-  cheia(`${fazNome} · ${l.pasto || "sem local"} · ${cat} · ${cab(l)} para protocolar${totalLote(l) > cab(l) ? ` · ${totalLote(l)} no lote` : ""}`, "subtitulo", 20);
+  cheia(`${fazNome} · ${l.pasto || "sem local"} · ${cat} · ${cab(l)} na IATF${totalLote(l) > cab(l) ? ` · ${totalLote(l)} no lote` : ""}`, "subtitulo", 20);
   add([], 8);
 
   const kpis = [
-    [prenhasLote ? "ANIMAIS" : "PARA PROTOCOLAR", cab(l), "kpi"],
+    [prenhasLote ? "ANIMAIS" : "NA IATF", cab(l), "kpi"],
     ["PRENHEZ", tx === null ? "—" : tx, tx === null ? "kpi" : "kpiPct"],
     ["PRENHAS", r.avaliadas || prenhasLote ? (prenhasLote ? cab(l) : r.prenhas) : "—", "kpiBom"],
     ["VAZIAS", r.avaliadas ? r.vazias : "—", "kpiRuim"],
@@ -5822,7 +5822,7 @@ function montarPlanilhaLote(d, faz, l) {
   };
   par("Fazenda", fazNome, "Local", l.pasto || "sem local");
   if (!prenhasLote && totalLote(l) > cab(l)) {
-    par("Total no lote", `${totalLote(l)} cabeças`, "Fora do protocolo", [qtdGrupo(l, "prenha") ? `${qtdGrupo(l, "prenha")} prenhas` : "", qtdGrupo(l, "refugo") ? `${qtdGrupo(l, "refugo")} refugo` : ""].filter(Boolean).join(" e "));
+    par("Total no lote", `${totalLote(l)} cabeças`, "Fora da IATF", [qtdGrupo(l, "prenha") ? `${qtdGrupo(l, "prenha")} prenhas` : "", qtdGrupo(l, "refugo") ? `${qtdGrupo(l, "refugo")} refugo` : ""].filter(Boolean).join(" e "));
   }
   par("Categoria", cat, "Escore", l.ecc || "—");
   par("Touro", touros.join(", ") || "—", "Inseminador", inseminadores.join(", ") || "—");
