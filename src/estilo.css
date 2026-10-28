@@ -1108,3 +1108,42 @@ details.rel-numeros-lista summary { cursor: pointer; }
   details.rel-numeros-lista > p { display: block; }
   @page { margin: 12mm; }
 }
+
+/* ---------------------------------------------- ciclos de IATF */
+.etiqueta.alerta { --cor: var(--atencao); background: var(--atencao-fundo); border-color: transparent; }
+.ci-medias { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 14px; }
+.ci-medias > div { border-left: 4px solid var(--cor); background: var(--papel-2); border-radius: var(--raio-p); padding: 8px 12px; display: grid; }
+.ci-medias span { font-size: 12.5px; font-weight: 700; color: var(--tinta-2); }
+.ci-medias b { font-size: 22px; font-weight: 800; letter-spacing: -.02em; color: var(--cor); }
+.ci-medias small { font-size: 12px; color: var(--tinta-3); }
+.ci-lista { display: grid; gap: 14px; margin-top: 14px; }
+.ciclo h2 { margin: 0; }
+.ci-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.ci-final { display: flex; align-items: center; gap: 16px; margin: 14px 0 10px; flex-wrap: wrap; }
+.ci-final-n { display: grid; }
+.ci-final-n b { font-size: 40px; line-height: 1; font-weight: 800; letter-spacing: -.03em; color: var(--fabro); }
+.ci-final-n span { font-size: 12.5px; font-weight: 700; color: var(--tinta-2); margin-top: 4px; }
+.ci-final p { margin: 0; color: var(--tinta-2); font-size: 14.5px; flex: 1; min-width: 180px; }
+.ci-barra { display: flex; height: 10px; border-radius: 99px; overflow: hidden; background: var(--ruim-fundo); margin-bottom: 14px; }
+.ci-barra i { display: block; height: 100%; }
+.ci-barra i.ci-pend { background: var(--linha-forte); }
+.ci-rodadas { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.ci-rodadas li { border: 1px solid var(--linha); border-top: 4px solid var(--cor, var(--linha-forte)); border-radius: var(--raio-p); padding: 10px 12px; display: grid; gap: 3px; align-content: start; background: var(--papel); }
+.ci-rodadas li.ci-dg { --cor: var(--tinta-3); background: var(--papel-2); }
+.ci-rodadas li.ci-dg.feito { --cor: var(--fabro); background: var(--bom-fundo); }
+.ci-rot { font-size: 12px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--cor, var(--tinta-2)); }
+.ci-lotes { font-weight: 700; font-size: 15px; }
+.ci-n { font-size: 13px; color: var(--tinta-3); }
+.ci-res { font-size: 14px; }
+.ci-res.fraco { color: var(--tinta-3); }
+.ci-acum { font-size: 12.5px; color: var(--tinta-2); }
+.ci-acao { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.ci-acao .hist { margin: 0; flex: 1; min-width: 200px; }
+.ci-linha { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 14px; color: var(--tinta-2); }
+.ci-chip { font-size: 12.5px; font-weight: 800; color: #fff; background: var(--cor); border-radius: 99px; padding: 3px 10px; }
+.ci-ligar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ci-ligar select { max-width: 100%; min-width: 0; }
+@media (max-width: 640px) {
+  .ci-rodadas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ci-final-n b { font-size: 34px; }
+}

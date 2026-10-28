@@ -55,16 +55,24 @@ const RESGATE = "lotes:resgate";
 
 /* dados salvos antes da separação por categoria viram configuração de vacas */
 function migrar(x) {
-  if (!x || !x.cfg || x.cfg.vaca) return x;
-  const { retirada, iatf, ...resto } = x.cfg;
-  return {
-    ...x,
-    cfg: {
-      ...resto,
-      vaca: { retirada: retirada != null ? retirada : 9, iatf: iatf != null ? iatf : 11 },
-      novilha: { retirada: 7, iatf: 9 },
-    },
-  };
+  if (!x) return x;
+  let y = x;
+  if (y.cfg && !y.cfg.vaca) {
+    const { retirada, iatf, ...resto } = y.cfg;
+    y = {
+      ...y,
+      cfg: {
+        ...resto,
+        vaca: { retirada: retirada != null ? retirada : 9, iatf: iatf != null ? iatf : 11 },
+        novilha: { retirada: 7, iatf: 9 },
+      },
+    };
+  }
+  /* liga cada lote de vazias ao lote de onde veio (IATF 1, 2, 3), uma vez só */
+  if (Array.isArray(y.lotes) && y.lotes.some((l) => !ehPrenhas(l) && !Array.isArray(l.de))) {
+    y = { ...y, lotes: y.lotes.map((l) => (ehPrenhas(l) || Array.isArray(l.de) ? l : { ...l, de: paisAntigos(l, y.lotes) })) };
+  }
+  return y;
 }
 
 const CATEGORIAS = [
@@ -266,8 +274,11 @@ function juntarLotes(d, destinoId, origemId) {
     dgTotal: de.dgTotal || o.dgTotal ? { prenhas: soma("prenhas"), vazias: soma("vazias") } : de.dgTotal,
     touro: de.touro || o.touro,
     juncoes: [...(de.juncoes || []), { data: hojeISO(), codigo: o.codigo, qtd: cab(o), copia: o }],
+    ...(Array.isArray(de.de) || Array.isArray(o.de) ? { de: [...new Set([...(de.de || []), ...(o.de || [])])].filter((id) => id !== de.id && id !== o.id) } : {}),
   };
-  return { ...d, lotes: d.lotes.filter((l) => l.id !== origemId).map((l) => (l.id === destinoId ? novo : l)) };
+  /* quem veio das vazias do lote juntado passa a vir do lote que ficou, para o ciclo não se perder */
+  const religar = (l) => (Array.isArray(l.de) && l.de.includes(origemId) ? { ...l, de: [...new Set(l.de.map((id) => (id === origemId ? destinoId : id)))].filter((id) => id !== l.id) } : l);
+  return { ...d, lotes: d.lotes.filter((l) => l.id !== origemId).map((l) => (l.id === destinoId ? novo : religar(l))) };
 }
 
 /* próximo nome livre: pula os que já existem, mesmo que algum lote tenha sido apagado ou juntado */
@@ -361,6 +372,8 @@ function apartarLotes(d, op) {
       id, fazendaId: op.vazias.fazendaId, codigo: op.vazias.codigo, pasto: op.vazias.pasto || "",
       criadoEm: data, categoria: op.vazias.categoria, ecc: null,
       animais: unicos(vazias), cabecas: vaziasSemNumero || null,
+      /* liga ao lote de onde as vazias vieram: é assim que vira IATF 2, IATF 3 */
+      de: fontes.filter((l) => !ehPrenhas(l)).map((l) => l.id),
       datas: { d0: { prev: op.vazias.dataProtocolo || null, feito: null }, retirada: { feito: null }, iatf: { feito: null }, dg: { feito: null } },
       movs: op.vazias.pasto ? [{ data, pasto: op.vazias.pasto }] : [],
       obs: `Vazias de ${fontes.map((l) => l.codigo).join(", ")}`,
@@ -372,6 +385,113 @@ function apartarLotes(d, op) {
 
   lotes = lotes.map((l) => (op.loteIds.includes(l.id) ? { ...l, apartadoEm: data, apartadoPara: para } : l));
   return { d: { ...d, lotes }, criados, prenhas: prenhas.length + prenhasSemNumero, vazias: vazias.length + vaziasSemNumero };
+}
+
+/* --------------------------------------------- ciclo de IATF: IATF 1, 2, 3 e DG final */
+
+/* O lote de vazias guarda de quais lotes veio (l.de). Daí sai a rodada (IATF 1, 2, 3...)
+   e o ciclo inteiro, que soma as prenhas de todas as rodadas para a taxa final. */
+const RODADAS_DO_CICLO = 3;
+const COR_RODADA = ["var(--fabro)", "var(--e-d0)", "var(--e-ia)", "var(--e-ret)"];
+const corRodada = (n) => COR_RODADA[Math.min(n, COR_RODADA.length) - 1];
+const naIATF = (l) => doProtocolo(l).filter((a) => a.s !== "fora").length + (Number(l.cabecas) || 0);
+
+/* lotes antigos, de antes de guardar a ligação: descobre pelo apartar ou pela observação "Vazias de ..." */
+function paisAntigos(l, lotes) {
+  const outros = lotes.filter((o) => o.id !== l.id && !ehPrenhas(o));
+  const peloApartar = outros.filter((o) => (o.apartadoPara || []).includes(l.codigo));
+  if (peloApartar.length) return peloApartar.map((o) => o.id);
+  const m = /^vazias d[oe]s? (.+)$/i.exec(String(l.obs || "").split("\n")[0].trim());
+  if (!m) return [];
+  const codigos = m[1].replace(/[,.]? juntadas.*$/i, "").split(/,| e /).map((x) => semAcento(x.trim())).filter(Boolean);
+  return outros.filter((o) => codigos.includes(semAcento(o.codigo))).map((o) => o.id);
+}
+
+function montarCiclos(lotes) {
+  const iatf = lotesIATF(lotes);
+  const porId = Object.fromEntries(iatf.map((l) => [l.id, l]));
+  const pais = (l) => [...new Set((l.de || []).filter((id) => id !== l.id && porId[id]))];
+
+  const rodada = {};
+  const calc = (l, caminho) => {
+    if (rodada[l.id]) return rodada[l.id];
+    if (caminho.has(l.id)) return 1;
+    caminho.add(l.id);
+    const ps = pais(l);
+    const r = ps.length ? 1 + Math.max(...ps.map((id) => calc(porId[id], caminho))) : 1;
+    caminho.delete(l.id);
+    return (rodada[l.id] = r);
+  };
+  iatf.forEach((l) => calc(l, new Set()));
+
+  /* lotes ligados entre si formam um ciclo */
+  const chefe = {};
+  const raiz = (id) => (chefe[id] && chefe[id] !== id ? (chefe[id] = raiz(chefe[id])) : id);
+  iatf.forEach((l) => pais(l).forEach((p) => { const a = raiz(l.id), b = raiz(p); if (a !== b) chefe[a] = b; }));
+  const temFilho = new Set(iatf.flatMap((l) => pais(l)));
+  const grupos = {};
+  iatf.forEach((l) => (grupos[raiz(l.id)] = grupos[raiz(l.id)] || []).push(l));
+
+  const ciclos = Object.values(grupos).map((ls) => {
+    const rodadas = [];
+    ls.forEach((l) => {
+      const n = rodada[l.id];
+      const r = resultado(l);
+      const ps = pais(l).map((id) => porId[id]);
+      /* quem já estava nas rodadas anteriores (vazia ou sem resultado) não conta de novo no ciclo */
+      const jaEstava = new Set(ps.flatMap((p) => doProtocolo(p).filter((a) => a.s !== "prenha" && a.s !== "fora").map((a) => a.n)));
+      const herdNum = doProtocolo(l).filter((a) => a.s !== "fora" && jaEstava.has(a.n)).length;
+      const vaziasPais = ps.reduce((s, p) => s + resultado(p).vazias, 0);
+      const herdSemNum = Math.min(Number(l.cabecas) || 0, Math.max(0, vaziasPais - herdNum));
+      const entram = naIATF(l);
+      const x = (rodadas[n - 1] = rodadas[n - 1] || { n, lotes: [], protocoladas: 0, novas: 0, prenhas: 0, vazias: 0, avaliadas: 0, pendentes: 0 });
+      x.lotes.push(l);
+      x.protocoladas += entram;
+      x.novas += Math.max(0, entram - herdNum - herdSemNum);
+      x.prenhas += r.prenhas;
+      x.vazias += r.vazias;
+      x.avaliadas += r.avaliadas;
+      if (!l.datas.dg.feito) x.pendentes += entram;
+    });
+    const lista = rodadas.filter(Boolean);
+    let acumPr = 0, acumEntraram = 0;
+    lista.forEach((x) => {
+      acumPr += x.prenhas;
+      acumEntraram += x.novas;
+      x.taxa = taxa(x.prenhas, x.avaliadas);
+      x.acumulada = taxa(acumPr, acumEntraram);
+      x.lotes.sort((a, b) => a.codigo.localeCompare(b.codigo));
+    });
+    const entraram = lista.reduce((s, x) => s + x.novas, 0);
+    const prenhas = lista.reduce((s, x) => s + x.prenhas, 0);
+    const pendentes = lista.reduce((s, x) => s + x.pendentes, 0);
+    const folhas = ls.filter((l) => !temFilho.has(l.id));
+    const ultima = lista[lista.length - 1];
+    const aguardando = !pendentes && folhas.some((l) => resultado(l).vazias > 0 && !l.apartadoEm && rodada[l.id] < RODADAS_DO_CICLO);
+    const status = pendentes ? "andamento" : aguardando ? "aguardando" : "concluido";
+    const primeiros = lista[0].lotes;
+    const inicio = primeiros.map((l) => l.datas.d0.feito || l.datas.d0.prev || l.criadoEm || "").filter(Boolean).sort()[0] || "";
+    const fim = status === "concluido" ? ls.map((l) => l.datas.dg.feito).filter(Boolean).sort().pop() : null;
+    return {
+      id: primeiros[0].id,
+      nome: primeiros.map((l) => l.codigo).join(" + "),
+      fazendaId: primeiros[0].fazendaId,
+      categoria: catDe(primeiros[0]),
+      lotes: ls,
+      rodadas: lista,
+      entraram,
+      prenhas,
+      pendentes,
+      vaziasFinais: Math.max(0, entraram - prenhas - pendentes),
+      taxaFinal: lista.some((x) => x.avaliadas > 0) ? taxa(prenhas, entraram) : null,
+      status,
+      proxima: ultima.n + 1,
+      folhas: folhas.filter((l) => resultado(l).vazias > 0 && !l.apartadoEm),
+      inicio,
+      fim,
+    };
+  });
+  return { ciclos, rodada };
 }
 
 /* --------------------------------------------- relatório do toque */
@@ -635,6 +755,7 @@ const ICONES = {
   coracao: <path d="M12 21s-7-4.35-7-10a4 4 0 0 1 7-2.65A4 4 0 0 1 19 11c0 5.65-7 10-7 10z" />,
   desfazer: <><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></>,
   separar: <><path d="M16 3h5v5" /><path d="M8 3H3v5" /><path d="M21 3l-7 7" /><path d="M3 3l7 7" /><path d="M12 22v-8.3" /></>,
+  ciclo: <><path d="M21 12a9 9 0 0 1-15.5 6.2" /><path d="M3 12A9 9 0 0 1 18.5 5.8" /><path d="M18 2v4h-4" /><path d="M6 22v-4h4" /></>,
 };
 function Icone({ n, t = 20 }) {
   return (
@@ -652,6 +773,7 @@ const NAV = [
   { r: "situacao", h: "#/situacao", nome: "Situação", ic: "lista" },
   { r: "prenhas", h: "#/prenhas", nome: "Prenhas", ic: "coracao" },
   { r: "indices", h: "#/indices", nome: "Índices", ic: "grafico" },
+  { r: "ciclos", h: "#/ciclos", nome: "Ciclos", ic: "ciclo" },
   { r: "estoque", h: "#/estoque", nome: "Estoque", ic: "frasco" },
   { r: "resumo", h: "#/resumo", nome: "Resumo", ic: "conversa" },
   { r: "exportar", h: "#/exportar", nome: "Planilhas", ic: "baixar" },
@@ -982,6 +1104,7 @@ export default function App({ eu, sair, expirou }) {
   else if (r0 === "manejo") tela = <Manejo d={d} faz={faz} mudarLote={mudarLote} abrirCurral={setCurralLotes} />;
   else if (r0 === "resumo") tela = <Resumo d={d} faz={faz} />;
   else if (r0 === "indices") tela = <Indices d={d} faz={faz} />;
+  else if (r0 === "ciclos") tela = <Ciclos key={rota[1] || ""} d={d} faz={faz} loteId={rota[1]} />;
   else if (r0 === "situacao") tela = <Situacao d={d} faz={faz} />;
   else if (r0 === "relatorio-toque") tela = <PaginaRelatorioToque key={rota[1] || ""} d={d} eu={eu} dataRota={rota[1]} />;
   else if (r0 === "prenhas") tela = <Prenhas d={d} faz={faz} salvar={salvar} juntarVarios={juntarVarios} />;
@@ -992,7 +1115,7 @@ export default function App({ eu, sair, expirou }) {
   else tela = <Inicio d={d} faz={faz} agenda={agenda} aba={aba} setAba={setAba} salvar={salvar} />;
 
   const ativo = (r) => (r === "mais"
-    ? ["mais", "prenhas", "apartar", "indices", "estoque", "resumo", "exportar", "importar", "ajustes"].includes(r0)
+    ? ["mais", "prenhas", "apartar", "indices", "ciclos", "estoque", "resumo", "exportar", "importar", "ajustes"].includes(r0)
     : r === r0 || (r === "" && ["lote", "novo"].includes(r0)) || (r === "exportar" && r0 === "importar") || (r === "prenhas" && r0 === "apartar") || (r === "manejo" && r0 === "relatorio-toque"));
 
   return (
@@ -1088,6 +1211,7 @@ export default function App({ eu, sair, expirou }) {
 
 function Inicio({ d, faz, agenda, aba, setAba, salvar }) {
   const [tudo, setTudo] = useState(false);
+  const { rodada } = useMemo(() => montarCiclos(d.lotes), [d.lotes]);
   const vizinhos = (l) =>
     d.lotes
       .filter((x) => x.id !== l.id && x.fazendaId === l.fazendaId && x.pasto && x.pasto === l.pasto)
@@ -1129,8 +1253,9 @@ function Inicio({ d, faz, agenda, aba, setAba, salvar }) {
         <div className="lote-topo">
           <span className="codigo">{l.codigo}</span>
           <span className={"etiqueta " + catDe(l)}>{catDe(l) === "novilha" ? "Novilhas" : "Vacas"}</span>
+          {rodada[l.id] > 1 && <span className="etiqueta" style={{ "--cor": corRodada(rodada[l.id]) }}>IATF {rodada[l.id]}</span>}
           {!prox && tx !== null && <span className="etiqueta ok">{tx}% prenhez</span>}
-          {!prox && <span className="etiqueta neutra">{l.apartadoEm ? "apartado" : "ciclo concluído"}</span>}
+          {!prox && <span className="etiqueta neutra">{l.apartadoEm ? "apartado" : "concluído"}</span>}
           <Icone n="seta" t={18} />
         </div>
         <p className="meta">
@@ -1306,6 +1431,44 @@ function Inicio({ d, faz, agenda, aba, setAba, salvar }) {
 
 /* --------------------------------------------------------------- detalhe  */
 
+/* em que IATF do ciclo o lote está; deixa ligar à mão quando as vazias não passaram pelo apartar */
+function LinhaCiclo({ lote, d, mudar }) {
+  const [ligando, setLigando] = useState(false);
+  const { ciclos, rodada } = useMemo(() => montarCiclos(d.lotes), [d.lotes]);
+  const n = rodada[lote.id] || 1;
+  const c = ciclos.find((x) => x.lotes.some((l) => l.id === lote.id));
+  const pais = (lote.de || []).map((id) => d.lotes.find((l) => l.id === id)).filter(Boolean);
+  /* não pode ligar a um lote que veio deste (daria volta) */
+  const descende = (l, visto = new Set()) => {
+    if (visto.has(l.id)) return false;
+    visto.add(l.id);
+    return (l.de || []).some((id) => id === lote.id || (() => { const p = d.lotes.find((x) => x.id === id); return p ? descende(p, visto) : false; })());
+  };
+  const opcoes = lotesIATF(d.lotes)
+    .filter((l) => l.id !== lote.id && l.datas.dg.feito && !descende(l))
+    .sort((a, b) => (a.fazendaId === lote.fazendaId ? 0 : 1) - (b.fazendaId === lote.fazendaId ? 0 : 1) || (b.datas.dg.feito || "").localeCompare(a.datas.dg.feito || ""));
+  return (
+    <div className="ci-linha">
+      <span className="ci-chip" style={{ "--cor": corRodada(n) }}>IATF {n}</span>
+      <span>
+        {pais.length ? <>vazias do {pais.map((p, i) => <span key={p.id}>{i > 0 && " e "}<a className="link" href={"#/lote/" + p.id}>{p.codigo}</a></span>)}</> : "começo do ciclo"}
+        {c && c.lotes.length > 1 && <> · <a className="link" href={"#/ciclos/" + lote.id}>ver o ciclo{c.taxaFinal !== null ? ` (${c.taxaFinal}% ${c.status === "concluido" ? "final" : "até agora"})` : ""}</a></>}
+      </span>
+      {!ligando && <button type="button" className="fantasma mini" onClick={() => setLigando(true)}>{pais.length ? "Mudar" : "Veio de outro lote?"}</button>}
+      {ligando && (
+        <span className="ci-ligar">
+          <select aria-label="Estas vacas são as vazias de qual lote" defaultValue={pais[0] ? pais[0].id : ""}
+            onChange={(e) => { const v = e.target.value; mudar((l) => ({ ...l, de: v ? [v] : [] })); setLigando(false); }}>
+            <option value="">Não veio de outro lote (IATF 1)</option>
+            {opcoes.map((l) => <option key={l.id} value={l.id}>Vazias do {l.codigo} (toque {curto(l.datas.dg.feito)})</option>)}
+          </select>
+          <button type="button" className="fantasma mini" onClick={() => setLigando(false)}>Fechar</button>
+        </span>
+      )}
+    </div>
+  );
+}
+
 function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, abrirCurral }) {
   const [editNome, setEditNome] = useState(false);
   const prenhasLote = ehPrenhas(lote);
@@ -1441,7 +1604,7 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
                 <span className={"etiqueta " + catDe(lote)}>{catDe(lote) === "novilha" ? "Novilhas" : "Vacas"}</span>
                 {prox
                   ? <span className="etiqueta" style={{ "--cor": prox.cor }}>próximo: {prox.nome.toLowerCase()}</span>
-                  : <span className="etiqueta neutra">{lote.apartadoEm ? "apartado" : "ciclo concluído"}</span>}
+                  : <span className="etiqueta neutra">{lote.apartadoEm ? "apartado" : "concluído"}</span>}
               </>
             )}
           </div>
@@ -1451,6 +1614,7 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
             {semNumeros(lote) && <span className="alerta-texto"> · faltam {lote.cabecas} números</span>}
           </p>
           <ContagemLote l={lote} grande />
+          {!prenhasLote && <LinhaCiclo lote={lote} d={d} mudar={mudar} />}
           {lote.apartadoEm && (
             <p className="sub">Apartado em {longo(lote.apartadoEm)}{(lote.apartadoPara || []).length ? ` para ${lote.apartadoPara.join(" e ")}` : ""}.</p>
           )}
@@ -2992,6 +3156,7 @@ function NovoLote({ d, herdar, projecao, criar }) {
       cabecas: grupos.protocolo.porNum ? null : qtd("protocolo"),
       ...(!grupos.prenha.porNum && qtd("prenha") ? { cabecasPrenhas: qtd("prenha") } : {}),
       ...(!grupos.refugo.porNum && qtd("refugo") ? { cabecasRefugo: qtd("refugo") } : {}),
+      de: herdar ? [herdar.id] : [],
       datas: {
         d0: { prev: modo === "sem" ? null : data, feito: modo === "ja" ? data : null },
         retirada: { feito: null }, iatf: { feito: null }, dg: { feito: null },
@@ -4134,6 +4299,151 @@ function Indices({ d, faz }) {
         </div>
       </div>
     </Pagina>
+  );
+}
+
+/* -------------------------------------------- ciclos de IATF  */
+
+const STATUS_CICLO = {
+  andamento: { nome: "em andamento", cls: "" },
+  aguardando: { nome: "falta apartar as vazias", cls: "alerta" },
+  concluido: { nome: "DG final feito", cls: "ok" },
+};
+
+function Ciclos({ d, faz, loteId }) {
+  const [ondeId, setOndeId] = useState("todas");
+  const [ver, setVer] = useState("todos");
+  const { ciclos } = useMemo(() => montarCiclos(d.lotes), [d.lotes]);
+  const foco = loteId ? ciclos.find((c) => c.lotes.some((l) => l.id === loteId)) : null;
+  const daFazenda = ciclos.filter((c) => ondeId === "todas" || c.fazendaId === ondeId);
+  const lista = (foco ? [foco] : daFazenda.filter((c) => ver === "todos" || (ver === "concluido" ? c.status === "concluido" : c.status !== "concluido")))
+    .sort((a, b) => (b.inicio || "").localeCompare(a.inicio || "") || a.nome.localeCompare(b.nome));
+
+  /* média dos ciclos fechados: quanto cada rodada pegou e a taxa final somada */
+  const fechados = daFazenda.filter((c) => c.status === "concluido" && c.entraram > 0);
+  const geral = { entraram: 0, prenhas: 0, rodadas: [] };
+  fechados.forEach((c) => {
+    geral.entraram += c.entraram;
+    geral.prenhas += c.prenhas;
+    c.rodadas.forEach((x) => {
+      const g = (geral.rodadas[x.n - 1] = geral.rodadas[x.n - 1] || { n: x.n, prenhas: 0, avaliadas: 0 });
+      g.prenhas += x.prenhas;
+      g.avaliadas += x.avaliadas;
+    });
+  });
+  const txGeral = taxa(geral.prenhas, geral.entraram);
+
+  return (
+    <Pagina titulo="Ciclos de IATF"
+      sub="Cada ciclo começa na IATF 1. As vazias apartadas viram a IATF 2 e depois a IATF 3. No DG final, a taxa soma as prenhas de todas as rodadas sobre as vacas que entraram no ciclo.">
+      {foco ? (
+        <p><a className="link" href="#/ciclos">Ver todos os ciclos</a></p>
+      ) : (
+        <>
+          <Abas itens={[{ id: "todas", nome: "Todas" }, ...d.fazendas]} valor={ondeId} mudar={setOndeId} />
+          <section className="cartao destaque-geral">
+            {txGeral === null ? (
+              <p className="vazio">Quando um ciclo chegar no DG final, a taxa final somada aparece aqui.</p>
+            ) : (
+              <>
+                <p className="numero-rot">Prenhez final dos ciclos fechados</p>
+                <div className="grande">{txGeral}%</div>
+                <p className="hist">{geral.prenhas} prenhas de {geral.entraram} vacas, em {fechados.length} {fechados.length === 1 ? "ciclo" : "ciclos"}.</p>
+                <Barra valor={txGeral} />
+                <div className="ci-medias">
+                  {geral.rodadas.filter(Boolean).map((g) => (
+                    <div key={g.n} style={{ "--cor": corRodada(g.n) }}>
+                      <span>IATF {g.n}</span>
+                      <b>{taxa(g.prenhas, g.avaliadas) ?? "—"}{g.avaliadas ? "%" : ""}</b>
+                      <small>{g.prenhas} de {g.avaliadas}</small>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+          <Abas itens={[{ id: "todos", nome: "Todos" }, { id: "andamento", nome: "Em andamento" }, { id: "concluido", nome: "Fechados" }]} valor={ver} mudar={setVer} />
+        </>
+      )}
+
+      {lista.length === 0 && <p className="vazio">Nenhum ciclo por aqui ainda.</p>}
+      <div className="ci-lista">
+        {lista.map((c) => <CartaoCiclo key={c.id} c={c} faz={faz} />)}
+      </div>
+    </Pagina>
+  );
+}
+
+function CartaoCiclo({ c, faz }) {
+  const st = STATUS_CICLO[c.status];
+  const fechado = c.status === "concluido";
+  const pct = (v) => (c.entraram ? (v / c.entraram) * 100 : 0);
+  return (
+    <section className="cartao ciclo">
+      <div className="ci-topo">
+        <div>
+          <h2>{c.nome}</h2>
+          <p className="hist">
+            {faz(c.fazendaId).nome} · {c.categoria === "novilha" ? "Novilhas" : "Vacas"}
+            {c.inicio && ` · começou ${longo(c.inicio)}`}{c.fim && ` · DG final ${longo(c.fim)}`}
+          </p>
+        </div>
+        <span className={"etiqueta " + st.cls}>{st.nome}</span>
+      </div>
+
+      <div className="ci-final">
+        <div className="ci-final-n">
+          <b>{c.taxaFinal ?? "—"}{c.taxaFinal !== null && "%"}</b>
+          <span>{fechado ? "prenhez final do ciclo" : "prenhez somada até agora"}</span>
+        </div>
+        <p>
+          <b>{c.prenhas}</b> prenhas de <b>{c.entraram}</b> vacas no ciclo
+          {fechado ? <>, <b>{c.vaziasFinais}</b> terminaram vazias.</> : c.pendentes ? `, ${c.pendentes} ainda esperando o toque.` : "."}
+        </p>
+      </div>
+
+      {c.entraram > 0 && (
+        <div className="ci-barra" aria-hidden="true">
+          {c.rodadas.map((x) => x.prenhas > 0 && <i key={x.n} style={{ width: pct(x.prenhas) + "%", background: corRodada(x.n) }} />)}
+          {c.pendentes > 0 && <i className="ci-pend" style={{ width: pct(c.pendentes) + "%" }} />}
+        </div>
+      )}
+
+      <ol className="ci-rodadas">
+        {c.rodadas.map((x) => (
+          <li key={x.n} style={{ "--cor": corRodada(x.n) }}>
+            <span className="ci-rot">IATF {x.n}</span>
+            <span className="ci-lotes">{x.lotes.map((l, i) => <span key={l.id}>{i > 0 && " + "}<a className="link" href={"#/lote/" + l.id}>{l.codigo}</a></span>)}</span>
+            <span className="ci-n">{x.protocoladas} vacas</span>
+            {x.avaliadas > 0 ? (
+              <span className="ci-res"><b>{x.prenhas}</b> prenhas · <b>{x.taxa}%</b></span>
+            ) : (
+              <span className="ci-res fraco">{(() => { const p = proximaEtapa(x.lotes[0]); return p ? `falta ${p.nome.toLowerCase()}` : "sem resultado"; })()}</span>
+            )}
+            {x.n > 1 && x.acumulada !== null && x.avaliadas > 0 && <span className="ci-acum">somando: {x.acumulada}%</span>}
+          </li>
+        ))}
+        <li className={"ci-dg" + (fechado ? " feito" : "")}>
+          <span className="ci-rot">DG final</span>
+          {fechado ? (
+            <span className="ci-res"><b>{c.prenhas}</b> de <b>{c.entraram}</b> · <b>{c.taxaFinal}%</b></span>
+          ) : (
+            <span className="ci-res fraco">
+              {c.status === "aguardando" ? `as vazias ainda podem ir para a IATF ${c.proxima}` : "depois da última IATF"}
+            </span>
+          )}
+        </li>
+      </ol>
+
+      {c.status === "aguardando" && (
+        <div className="ci-acao">
+          <a className="botao" href={"#/apartar/" + c.folhas.map((l) => l.id).join(",")}>
+            <Icone n="separar" t={18} />Apartar as vazias para a IATF {c.proxima}
+          </a>
+          <span className="hist">Se não vai ter IATF {c.proxima}, aparte e escolha “Não apartar” nas vazias: o ciclo fecha.</span>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -5689,11 +5999,12 @@ function montarPlanilhasFases(d, faz, { fazenda, de, ate }) {
   };
   const base = (l) => [faz(l.fazendaId).nome, l.codigo, catDe(l) === "novilha" ? "Novilha" : "Vaca"];
 
-  const resumo = [["Fazenda", "Lote", "Categoria", "Local", "IATF", "Prenhas no lote", "Refugo", "Total no lote", "Escore", "Protocolo (D0)", "Situação", "Retirada", "Situação", "Inseminação", "Situação", "Toque", "Situação", "Touro", "Prenhas", "Vazias", "Taxa de prenhez (%)", "Observação"]];
+  const { ciclos, rodada } = montarCiclos(d.lotes);
+  const resumo = [["Fazenda", "Lote", "Categoria", "Rodada", "Local", "IATF", "Prenhas no lote", "Refugo", "Total no lote", "Escore", "Protocolo (D0)", "Situação", "Retirada", "Situação", "Inseminação", "Situação", "Toque", "Situação", "Touro", "Prenhas", "Vazias", "Taxa de prenhez (%)", "Observação"]];
   lotes.forEach((l) => {
     const r = resultado(l);
     resumo.push([
-      ...base(l).slice(0, 2), base(l)[2], l.pasto || "", cab(l), qtdGrupo(l, "prenha") || "", qtdGrupo(l, "refugo") || "", totalLote(l), l.ecc ? Number(l.ecc) : "",
+      ...base(l).slice(0, 2), base(l)[2], `IATF ${rodada[l.id] || 1}`, l.pasto || "", cab(l), qtdGrupo(l, "prenha") || "", qtdGrupo(l, "refugo") || "", totalLote(l), l.ecc ? Number(l.ecc) : "",
       dt(dataEtapa(l, "d0")), situacaoEtapa(l, "d0"), dt(dataEtapa(l, "retirada")), situacaoEtapa(l, "retirada"),
       dt(dataEtapa(l, "iatf")), situacaoEtapa(l, "iatf"), dt(dataEtapa(l, "dg")), situacaoEtapa(l, "dg"),
       l.touro || "", r.avaliadas ? r.prenhas : "", r.avaliadas ? r.vazias : "", taxa(r.prenhas, r.avaliadas) ?? "", l.obs || "",
@@ -5744,10 +6055,30 @@ function montarPlanilhasFases(d, faz, { fazenda, de, ate }) {
       Number(m.qtd) || "", ritmo(Number(m.qtd), t) || "", m.de || "", m.para || "", m.obs || ""]);
   }));
 
+  /* um ciclo por linha: cada IATF e o DG final somado */
+  const ids = new Set(lotes.map((l) => l.id));
+  const doFiltro = ciclos.filter((c) => c.lotes.some((l) => ids.has(l.id))).sort((a, b) => (a.inicio || "").localeCompare(b.inicio || ""));
+  const nRod = Math.max(RODADAS_DO_CICLO, ...doFiltro.map((c) => c.rodadas.length));
+  const cabCiclo = ["Fazenda", "Ciclo", "Categoria", "Começou", "Situação", "Vacas no ciclo"];
+  for (let i = 1; i <= nRod; i++) cabCiclo.push(`IATF ${i}: lotes`, `IATF ${i}: vacas`, `IATF ${i}: prenhas`, `IATF ${i}: taxa (%)`);
+  cabCiclo.push("Prenhas no total", "Vazias no fim", "Taxa final (%)", "DG final");
+  const cicloLinhas = [cabCiclo];
+  doFiltro.forEach((c) => {
+    const linha = [faz(c.fazendaId).nome, c.nome, c.categoria === "novilha" ? "Novilha" : "Vaca", dt(c.inicio), STATUS_CICLO[c.status].nome, c.entraram];
+    for (let i = 1; i <= nRod; i++) {
+      const x = c.rodadas.find((r) => r.n === i);
+      linha.push(x ? x.lotes.map((l) => l.codigo).join(", ") : "", x ? x.protocoladas : "", x && x.avaliadas ? x.prenhas : "", x && x.taxa !== null ? x.taxa : "");
+    }
+    const fechado = c.status === "concluido";
+    linha.push(c.prenhas, fechado ? c.vaziasFinais : "", fechado && c.taxaFinal !== null ? c.taxaFinal : "", dt(c.fim));
+    cicloLinhas.push(linha);
+  });
+
   return {
     lotes: lotes.length,
     abas: [
       { nome: "Resumo por lote", linhas: resumo },
+      { nome: "Ciclos", linhas: cicloLinhas },
       { nome: "Protocolo D0", linhas: protocolo },
       { nome: "Retirada", linhas: retirada },
       { nome: "Inseminação", linhas: insem },
