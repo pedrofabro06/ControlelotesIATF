@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { api, local } from "./api.js";
+import { gerarXlsx } from "./xlsx.js";
 
 /* ------------------------------------------------------------------ datas */
 
@@ -5000,6 +5001,168 @@ function ImportarInseminacoes({ d, salvar }) {
 
 /* -------------------------------------------------------------- exportar  */
 
+/* ------------------------------------------- planilha das fases do protocolo  */
+
+/* uma aba por fase, uma linha por animal; datas saem como data de verdade no Excel */
+function montarPlanilhasFases(d, faz, { fazenda, de, ate }) {
+  const dt = (iso) => (iso ? { data: iso } : "");
+  const refLote = (l) => l.datas.d0.feito || l.datas.d0.prev || l.criadoEm || "";
+  const lotes = lotesIATF(d.lotes)
+    .filter((l) => fazenda === "todas" || l.fazendaId === fazenda)
+    .filter((l) => (!de || refLote(l) >= de) && (!ate || refLote(l) <= ate))
+    .sort((a, b) => refLote(a).localeCompare(refLote(b)) || a.codigo.localeCompare(b.codigo));
+  const num = (n) => (/^\d+$/.test(n) ? Number(n) : n);
+  const situacaoEtapa = (l, k) => (l.datas[k].feito ? "feito" : previsoes(l, d.cfg)[k] ? "previsto" : "");
+  const dataEtapa = (l, k) => l.datas[k].feito || previsoes(l, d.cfg)[k] || null;
+  const conferido = (l, k, n) => {
+    const c = (l.conf || {})[k];
+    if (!c) return "";
+    return c.presentes.includes(n) ? "sim" : c.ausentes.includes(n) ? "não passou" : "";
+  };
+  /* cada lote: uma linha por animal com número, e uma linha para as cabeças sem número */
+  const linhasDo = (l, montar) => {
+    const r = l.animais.filter((a) => a.s !== "fora").map((a) => montar(a));
+    if (Number(l.cabecas) > 0) r.push(montar({ n: `sem número (${l.cabecas} cabeças)`, s: "" }, true));
+    return r;
+  };
+  const base = (l) => [faz(l.fazendaId).nome, l.codigo, catDe(l) === "novilha" ? "Novilha" : "Vaca"];
+
+  const resumo = [["Fazenda", "Lote", "Categoria", "Local", "Animais", "Escore", "Protocolo (D0)", "Situação", "Retirada", "Situação", "Inseminação", "Situação", "Toque", "Situação", "Touro", "Prenhas", "Vazias", "Taxa de prenhez (%)", "Observação"]];
+  lotes.forEach((l) => {
+    const r = resultado(l);
+    resumo.push([
+      ...base(l).slice(0, 2), base(l)[2], l.pasto || "", cab(l), l.ecc ? Number(l.ecc) : "",
+      dt(dataEtapa(l, "d0")), situacaoEtapa(l, "d0"), dt(dataEtapa(l, "retirada")), situacaoEtapa(l, "retirada"),
+      dt(dataEtapa(l, "iatf")), situacaoEtapa(l, "iatf"), dt(dataEtapa(l, "dg")), situacaoEtapa(l, "dg"),
+      l.touro || "", r.avaliadas ? r.prenhas : "", r.avaliadas ? r.vazias : "", taxa(r.prenhas, r.avaliadas) ?? "", l.obs || "",
+    ]);
+  });
+
+  const protocolo = [["Fazenda", "Lote", "Categoria", "Animal", "Data do protocolo (D0)", "Situação", "Escore do lote", "Local", "Conferida no curral", "Observação do animal"]];
+  lotes.forEach((l) => linhasDo(l, (a) => [
+    ...base(l), num(a.n), dt(dataEtapa(l, "d0")), situacaoEtapa(l, "d0"), l.ecc ? Number(l.ecc) : "", l.pasto || "", conferido(l, "d0", a.n), a.obs || "",
+  ]).forEach((x) => protocolo.push(x)));
+
+  const retirada = [["Fazenda", "Lote", "Categoria", "Animal", "Data da retirada", "Situação", "Dia do protocolo", "Conferida no curral", "Observação do animal"]];
+  lotes.forEach((l) => linhasDo(l, (a) => [
+    ...base(l), num(a.n), dt(dataEtapa(l, "retirada")), situacaoEtapa(l, "retirada"), diaD(l, d.cfg, "retirada"), conferido(l, "retirada", a.n), a.obs || "",
+  ]).forEach((x) => retirada.push(x)));
+
+  const insem = [["Fazenda", "Lote", "Categoria", "Animal", "Data da inseminação", "Situação", "Touro", "Inseminador", "Dia do protocolo", "Conferida no curral", "Observação do animal"]];
+  lotes.forEach((l) => linhasDo(l, (a) => [
+    ...base(l), num(a.n), dt(a.dataIA || dataEtapa(l, "iatf")), a.dataIA || l.datas.iatf.feito ? "feito" : situacaoEtapa(l, "iatf"),
+    a.touro || l.touro || "", a.inseminador || "", diaD(l, d.cfg, "iatf"), conferido(l, "iatf", a.n), a.obs || "",
+  ]).forEach((x) => insem.push(x)));
+
+  const toque = [["Fazenda", "Lote", "Categoria", "Animal", "Data do toque", "Situação", "Resultado", "Inseminada em", "Dias de prenhez no toque", "Parto previsto", "Touro", "Conferida no curral", "Observação do animal"]];
+  lotes.forEach((l) => {
+    const r = resultado(l);
+    const dataToque = dataEtapa(l, "dg");
+    linhasDo(l, (a, semNumero) => {
+      const ia = a.dataIA || l.datas.iatf.feito || null;
+      const res = semNumero && r.modo === "total" ? `${r.prenhas} prenhas, ${r.vazias} vazias (no total)` : SITUACAO[a.s || ""];
+      return [
+        ...base(l), num(a.n), dt(dataToque), situacaoEtapa(l, "dg"), res, dt(ia),
+        ia && l.datas.dg.feito ? entreDias(ia, l.datas.dg.feito) : "",
+        a.s === "prenha" && ia ? dt(somaDias(ia, GEST(d.cfg))) : "",
+        a.touro || l.touro || "", conferido(l, "dg", a.n), a.obs || "",
+      ];
+    }).forEach((x) => toque.push(x));
+    /* lote lançado só no total, sem números */
+    if (r.modo === "total" && !Number(l.cabecas) && l.animais.length) {
+      toque.push([...base(l), "total do lote", dt(dataToque), situacaoEtapa(l, "dg"), `${r.prenhas} prenhas, ${r.vazias} vazias`, "", "", "", l.touro || "", "", ""]);
+    }
+  });
+
+  const manejos = [["Fazenda", "Lote", "Fase", "Dia", "Começou", "Terminou", "Duração", "Animais", "Animais por hora", "Veio de", "Foi para", "Observação"]];
+  lotes.forEach((l) => Object.entries(l.manejos || {}).forEach(([k, m]) => {
+    const t = minutos(m.inicio, m.fim);
+    const et = ETAPAS.find((e) => e.k === k);
+    manejos.push([faz(l.fazendaId).nome, l.codigo, et ? et.nome : k, dt(m.data), m.inicio || "", m.fim || "", duracao(t),
+      Number(m.qtd) || "", ritmo(Number(m.qtd), t) || "", m.de || "", m.para || "", m.obs || ""]);
+  }));
+
+  return {
+    lotes: lotes.length,
+    abas: [
+      { nome: "Resumo por lote", linhas: resumo },
+      { nome: "Protocolo D0", linhas: protocolo },
+      { nome: "Retirada", linhas: retirada },
+      { nome: "Inseminação", linhas: insem },
+      { nome: "Toque", linhas: toque },
+      { nome: "Manejos", linhas: manejos },
+    ],
+  };
+}
+
+/* CSV de uma aba, para quem preferir abrir fase por fase */
+const abaParaCsv = (linhas) =>
+  linhas.map((l) => l.map((v) => {
+    const s = v && typeof v === "object" ? longo(v.data) : v === null || v === undefined ? "" : String(v);
+    return s.replace(/[;\n\r]/g, " ");
+  }).join(";")).join("\n");
+
+function PlanilhaFases({ d, faz }) {
+  const [fazenda, setFazenda] = useState("todas");
+  const [de, setDe] = useState("");
+  const [ate, setAte] = useState("");
+  const [msg, setMsg] = useState("");
+  const { abas, lotes } = montarPlanilhasFases(d, faz, { fazenda, de, ate });
+
+  const baixar = (blob, nome) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = nome;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  const sufixo = (fazenda === "todas" ? "todas-fazendas" : semAcento(faz(fazenda).nome).replace(/\s+/g, "-")) + "-" + hojeISO();
+
+  return (
+    <section className="cartao planilha-fases">
+      <h2>Planilha das fases do protocolo</h2>
+      <p className="hist" style={{ marginTop: 0 }}>
+        Um arquivo de Excel com uma aba para cada fase: resumo por lote, protocolo, retirada, inseminação, toque e manejos.
+        Uma linha por animal, com as datas, o touro, o inseminador, o resultado e o parto previsto.
+      </p>
+      <div className="filtros-linha" style={{ marginTop: 12 }}>
+        <Abas itens={[{ id: "todas", nome: "Todas" }, ...d.fazendas.map((f) => ({ id: f.id, nome: f.nome }))]} valor={fazenda} mudar={setFazenda} />
+      </div>
+      <div className="dupla">
+        <div className="campo">
+          <label htmlFor="pf-de">Lotes protocolados de</label>
+          <input id="pf-de" type="date" value={de} onChange={(e) => setDe(e.target.value)} />
+        </div>
+        <div className="campo">
+          <label htmlFor="pf-ate">até</label>
+          <input id="pf-ate" type="date" value={ate} onChange={(e) => setAte(e.target.value)} />
+        </div>
+      </div>
+      <p className="aviso" style={{ marginTop: 0, marginBottom: 12 }}>
+        {lotes} {lotes === 1 ? "lote" : "lotes"}: {abas.slice(1, 5).map((a) => `${a.nome} ${a.linhas.length - 1}`).join(" · ")} linhas.
+        Sem datas, vão todos os lotes.
+      </p>
+      <div className="botoes">
+        <button type="button" disabled={!lotes} onClick={() => { baixar(gerarXlsx(abas), `fases-do-protocolo-${sufixo}.xlsx`); setMsg("Planilha baixada."); }}>
+          <Icone n="baixar" t={18} />Baixar Excel com todas as fases
+        </button>
+        {msg && <span className="ok-texto">{msg}</span>}
+      </div>
+      <details className="lista-dobra">
+        <summary>Baixar uma fase só, em CSV</summary>
+        <div className="botoes" style={{ marginTop: 8 }}>
+          {abas.map((a) => (
+            <button key={a.nome} type="button" className="fantasma mini" disabled={a.linhas.length < 2}
+              onClick={() => baixar(new Blob(["﻿" + abaParaCsv(a.linhas)], { type: "text/csv;charset=utf-8" }), `${semAcento(a.nome).replace(/\s+/g, "-")}-${sufixo}.csv`)}>
+              {a.nome}
+            </button>
+          ))}
+        </div>
+      </details>
+    </section>
+  );
+}
+
 function Exportar({ d, faz, salvar, salvarComEstoque, importar }) {
   const [tipo, setTipo] = useState("lotes");
   const [colado, setColado] = useState("");
@@ -5119,6 +5282,8 @@ function Exportar({ d, faz, salvar, salvarComEstoque, importar }) {
   return (
     <Pagina titulo="Planilhas" sub="Exportar abre no Excel separado por ponto e vírgula" estreita>
       <TrocaPlanilha importar={false} />
+      <PlanilhaFases d={d} faz={faz} />
+      <h2 style={{ marginTop: 24 }}>Outras planilhas</h2>
       <Abas
         itens={[
           { id: "lotes", nome: "Um lote por linha" },
