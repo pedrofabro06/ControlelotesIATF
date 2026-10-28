@@ -459,6 +459,10 @@ label { display: block; font-size: 12.5px; font-weight: 700; color: var(--tinta-
 .hist-mes-titulo span { color: var(--tinta-2); }
 .hist-mes .mov:first-of-type { border-top: none; }
 .historico-estoque { margin-top: 16px; }
+.planilha-lotes { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--linha); }
+.planilha-lotes h3 { font-size: 15px; margin-bottom: 6px; }
+.planilha-lotes > button { margin: 6px 0 10px; }
+.planilha-lotes-lista { max-height: 360px; overflow-y: auto; }
 
 .uso-tabela { display: flex; flex-direction: column; gap: 6px; }
 .uso-linha { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) 64px 64px 34px; gap: 6px; align-items: center; }

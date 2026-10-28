@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { api, local } from "./api.js";
-import { gerarXlsx } from "./xlsx.js";
+import { gerarXlsx, gerarZipDePlanilhas, coluna } from "./xlsx.js";
 
 /* ------------------------------------------------------------------ datas */
 
@@ -1409,6 +1409,9 @@ function Detalhe({ lote, d, faz, mudar, apagar, juntar, desfazer, trocarNumero, 
           )}
         </div>
         <div className="acoes">
+          <button type="button" className="fantasma" onClick={() => baixarArquivo(gerarXlsx(montarPlanilhaLote(d, faz, lote)), nomeArquivoLote(lote))}>
+            <Icone n="baixar" t={18} />Planilha do lote
+          </button>
           {!prenhasLote && res.avaliadas > 0 && lote.datas.dg.feito && (
             <button type="button" className="fantasma" onClick={() => ir("#/relatorio-toque/" + lote.datas.dg.feito)}>
               <Icone n="grafico" t={18} />Relatório do toque
@@ -5095,6 +5098,234 @@ function montarPlanilhasFases(d, faz, { fazenda, de, ate }) {
   };
 }
 
+/* ------------------------------------------------ planilha de um lote  */
+
+const numeroOrdem = (n) => { const v = parseInt(String(n).replace(/\D/g, ""), 10); return isNaN(v) ? Infinity : v; };
+const horaAgora = () => { const a = new Date(); return `${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")}`; };
+
+/* planilha desenhada de um lote: resumo, animais com todas as etapas, prenhas e vazias */
+function montarPlanilhaLote(d, faz, l) {
+  const est = estoqueDe(d);
+  const nomeProd = (pid) => est.produtos.find((p) => p.id === pid) || { nome: "produto", unidade: "un" };
+  const r = resultado(l);
+  const tx = taxa(r.prenhas, r.avaliadas);
+  const fazNome = faz(l.fazendaId).nome;
+  const prenhasLote = ehPrenhas(l);
+  const cat = prenhasLote ? "Lote de prenhas" : catDe(l) === "novilha" ? "Novilhas" : "Vacas";
+  const p = previsoes(l, d.cfg);
+  const dt = (iso) => (iso ? { data: iso } : "");
+  const emitido = `${longo(hojeISO())} às ${horaAgora()}`;
+  const conferido = (k, n) => {
+    const c = (l.conf || {})[k];
+    if (!c) return "";
+    return c.presentes.includes(n) ? "sim" : c.ausentes.includes(n) ? "não passou" : "";
+  };
+  const vivos = l.animais.filter((a) => a.s !== "fora");
+  const touros = [...new Set(l.animais.map((a) => a.touro || l.touro).filter(Boolean))];
+  const inseminadores = [...new Set(l.animais.map((a) => a.inseminador).filter(Boolean))];
+  const prox = proximaEtapa(l);
+
+  /* ---------- aba Resumo do lote */
+  const R = [], mR = [], hR = {};
+  const add = (linha, altura) => { R.push(linha); if (altura) hR[R.length - 1] = altura; return R.length - 1; };
+  const junta = (lin, c1, c2) => mR.push(`${coluna(c1)}${lin + 1}:${coluna(c2)}${lin + 1}`);
+  const NC = 8;
+  const cheia = (v, e, altura) => { const i = add([{ v, e }, ...Array(NC - 1).fill({ v: "", e })], altura); junta(i, 0, NC - 1); return i; };
+
+  cheia("FABRO · CONTROLE DE LOTES", "marca", 16);
+  cheia(`Lote ${l.codigo}`, "titulo", 36);
+  cheia(`${fazNome} · ${l.pasto || "sem local"} · ${cat} · ${cab(l)} animais`, "subtitulo", 20);
+  add([], 8);
+
+  const kpis = [
+    ["ANIMAIS", cab(l), "kpi"],
+    ["PRENHEZ", tx === null ? "—" : tx, tx === null ? "kpi" : "kpiPct"],
+    ["PRENHAS", r.avaliadas || prenhasLote ? (prenhasLote ? cab(l) : r.prenhas) : "—", "kpiBom"],
+    ["VAZIAS", r.avaliadas ? r.vazias : "—", "kpiRuim"],
+  ];
+  /* quatro quadros do mesmo tamanho: colunas A-B, C-D, E-F e G (a H fica livre) */
+  const faixas = [[0, 1], [2, 3], [4, 5], [6, 6]];
+  const lr = add([], 20), lv = add([], 40);
+  kpis.forEach(([rot, v, e], i) => {
+    const [c1, c2] = faixas[i];
+    for (let c = c1; c <= c2; c++) {
+      R[lr][c] = { v: c === c1 ? rot : "", e: "kpiRot" };
+      R[lv][c] = { v: c === c1 ? v : "", e };
+    }
+    if (c2 > c1) { junta(lr, c1, c2); junta(lv, c1, c2); }
+  });
+  add([], 10);
+
+  cheia("Dados do lote", "secao", 24);
+  const par = (r1, v1, r2, v2) => {
+    const i = add([{ v: r1, e: "rot" }, { v: v1, e: "val" }, { v: "", e: "val" }, "", { v: r2, e: "rot" }, { v: v2, e: "val" }, { v: "", e: "val" }, { v: "", e: "val" }], 20);
+    junta(i, 1, 2); junta(i, 5, 7);
+  };
+  par("Fazenda", fazNome, "Local", l.pasto || "sem local");
+  par("Categoria", cat, "Escore", l.ecc || "—");
+  par("Touro", touros.join(", ") || "—", "Inseminador", inseminadores.join(", ") || "—");
+  par("Criado em", l.criadoEm ? longo(l.criadoEm) : "—", "Situação",
+    prenhasLote ? "lote de prenhas" : l.apartadoEm ? `apartado em ${longo(l.apartadoEm)}` : prox ? `próximo: ${prox.nome.toLowerCase()}` : "ciclo concluído");
+  if (l.obs) { const i = add([{ v: "Observação", e: "rot" }, ...Array(NC - 1).fill({ v: "", e: "val" })], 20); R[i][1] = { v: l.obs, e: "val" }; junta(i, 1, NC - 1); }
+  add([], 10);
+
+  if (!prenhasLote) {
+    cheia("Etapas do protocolo", "secao", 24);
+    add(["Etapa", "Dia", "Previsto", "Feito em", "Situação", "Conferidos", "Manejo", "Saiu do estoque"].map((v) => ({ v, e: "cab" })), 28);
+    ETAPAS.forEach((e, i) => {
+      const feito = l.datas[e.k].feito;
+      const z = i % 2 ? "Z" : "";
+      const c = (l.conf || {})[e.k];
+      const m = (l.manejos || {})[e.k];
+      const saiu = est.movs.filter((x) => x.auto && x.tipo === "saida" && !x.estornadoEm && x.loteId === l.id && x.etapa === e.k)
+        .map((x) => `${fmtQtd(x.qtd)} ${UNIDADES[nomeProd(x.produtoId).unidade]} ${nomeProd(x.produtoId).nome.toLowerCase()}`).join(", ");
+      add([
+        { v: e.nome, e: "etapa" + z },
+        { v: diaD(l, d.cfg, e.k), e: "txtC" + z },
+        { v: dt(p[e.k]), e: "data" + z },
+        { v: dt(feito), e: feito ? "dataFeita" : "txtC" + z },
+        { v: feito ? "feito" : p[e.k] ? (emDias(p[e.k]) < 0 ? "atrasado" : "previsto") : "—", e: feito ? "feito" : p[e.k] ? "previsto" : "txtC" + z },
+        { v: c ? `${c.presentes.length} de ${c.total}` : "", e: "txtC" + z },
+        { v: m ? [m.inicio && m.fim ? `${m.inicio} às ${m.fim}` : "", m.qtd ? `${m.qtd} animais` : "", m.para ? `para ${m.para}` : ""].filter(Boolean).join(" · ") : "", e: "txt" + z },
+        { v: saiu, e: "txt" + z },
+      ], 22);
+    });
+    add([], 10);
+  }
+
+  if (r.avaliadas > 0) {
+    cheia("Resultado do toque", "secao", 24);
+    add(["Tocadas", "Prenhas", "Vazias", "Sem resultado", "Taxa de prenhez", "Data do toque", "Dias no toque", ""].map((v, i) => ({ v, e: i < 7 ? "cab" : "normal" })), 28);
+    add([
+      { v: r.avaliadas, e: "total" }, { v: r.prenhas, e: "prenha" }, { v: r.vazias, e: "vazia" },
+      { v: r.modo === "individual" ? vivos.filter((a) => !a.s).length : Math.max(0, cab(l) - r.avaliadas), e: "total" },
+      { v: tx, e: "pct" }, { v: dt(l.datas.dg.feito), e: "data" },
+      { v: l.datas.iatf.feito && l.datas.dg.feito ? entreDias(l.datas.iatf.feito, l.datas.dg.feito) : "", e: "total" },
+    ], 24);
+    add([], 10);
+  }
+
+  const partosL = vivos.filter((a) => a.s === "prenha" && (a.dataIA || l.datas.iatf.feito))
+    .map((a) => somaDias(a.dataIA || l.datas.iatf.feito, GEST(d.cfg))).sort();
+  if (partosL.length) {
+    cheia("Previsão de parto", "secao", 24);
+    add(["Mês", "Vacas", "Primeiro parto", "Último parto"].map((v) => ({ v, e: "cab" })), 26);
+    const meses = {};
+    partosL.forEach((x) => { (meses[x.slice(0, 7)] = meses[x.slice(0, 7)] || []).push(x); });
+    Object.entries(meses).sort().forEach(([k, lista], i) => {
+      const z = i % 2 ? "Z" : "";
+      add([{ v: nomeMes(k + "-01"), e: "etapa" + z }, { v: lista.length, e: "num" + z }, { v: dt(lista[0]), e: "data" + z }, { v: dt(lista[lista.length - 1]), e: "data" + z }], 20);
+    });
+    add([{ v: "Total", e: "totalTxt" }, { v: partosL.length, e: "total" }, { v: dt(partosL[0]), e: "dataFeita" }, { v: dt(partosL[partosL.length - 1]), e: "dataFeita" }], 22);
+    add([], 10);
+  }
+  cheia(`Gerado em ${emitido}. Datas em amarelo são previstas, em verde já foram feitas. Parto contado em ${GEST(d.cfg)} dias da inseminação.`, "nota");
+
+  const abaResumo = {
+    nome: "Resumo do lote", celulas: R, mesclar: mR, alturas: hR, cor: "0A5C30",
+    larguras: [18, 9, 14, 14, 13, 13, 28, 40], paisagem: true,
+  };
+
+  /* ---------- aba Animais (todas as etapas lado a lado) */
+  const A = [], mA = [], hA = {};
+  const NA = 15;
+  const addA = (linha, altura) => { A.push(linha); if (altura) hA[A.length - 1] = altura; return A.length - 1; };
+  const juntaA = (lin, c1, c2) => mA.push(`${coluna(c1)}${lin + 1}:${coluna(c2)}${lin + 1}`);
+  const cheiaA = (v, e, altura) => { const i = addA([{ v, e }, ...Array(NA - 1).fill({ v: "", e })], altura); juntaA(i, 0, NA - 1); };
+  cheiaA(`${l.codigo} · animais e etapas`, "titulo", 32);
+  cheiaA(`${fazNome} · ${cat} · ${cab(l)} animais · gerado em ${emitido}`, "subtitulo", 18);
+  const grupos = [["ANIMAL", 0, 1], ["PROTOCOLO (D0)", 2, 3], ["RETIRADA", 4, 5], ["INSEMINAÇÃO", 6, 9], ["TOQUE", 10, 13], ["", 14, 14]];
+  const lg = addA(Array(NA).fill(null).map(() => ({ v: "", e: "grupo" })), 22);
+  grupos.forEach(([nome, c1, c2]) => { A[lg][c1] = { v: nome, e: "grupo" }; if (c2 > c1) juntaA(lg, c1, c2); });
+  addA(["Animal", "Situação", "Data", "Conferida", "Data", "Conferida", "Data", "Touro", "Inseminador", "Conferida", "Data", "Resultado", "Dias de prenhez", "Parto previsto", "Observação"]
+    .map((v) => ({ v, e: "cab" })), 30);
+  const inicioTabela = A.length;
+  const dataEtapa = (k) => (l.datas[k].feito ? { v: dt(l.datas[k].feito), e: "dataFeita" } : p[k] ? { v: dt(p[k]), e: "dataPrev" } : { v: "", e: "txtC" });
+  const ordenados = [...vivos].sort((a, b) => numeroOrdem(a.n) - numeroOrdem(b.n) || String(a.n).localeCompare(String(b.n)));
+  ordenados.forEach((a, i) => {
+    const z = i % 2 ? "Z" : "";
+    const ia = a.dataIA || (prenhasLote ? null : l.datas.iatf.feito);
+    const sit = a.s ? SITUACAO[a.s] : prenhasLote ? "prenha" : prox ? `em ${prox.nome.toLowerCase()}` : "sem resultado";
+    const cel = (v, e) => ({ v, e: e + z });
+    addA([
+      cel(/^\d+$/.test(a.n) ? Number(a.n) : a.n, "animal"),
+      cel(sit, "txtC"),
+      ...(prenhasLote ? [cel("", "txtC"), cel("", "txtC"), cel("", "txtC"), cel("", "txtC")] : [dataEtapa("d0"), cel(conferido("d0", a.n), "txtC"), dataEtapa("retirada"), cel(conferido("retirada", a.n), "txtC")]),
+      a.dataIA ? { v: dt(a.dataIA), e: "dataFeita" } : prenhasLote ? cel("", "txtC") : dataEtapa("iatf"),
+      cel(a.touro || l.touro || "", "txt"),
+      cel(a.inseminador || "", "txt"),
+      cel(prenhasLote ? "" : conferido("iatf", a.n), "txtC"),
+      prenhasLote ? cel("", "txtC") : dataEtapa("dg"),
+      a.s === "prenha" ? { v: "prenha", e: "prenha" } : a.s === "vazia" ? { v: "vazia", e: "vazia" } : cel("", "txtC"),
+      cel(ia && !prenhasLote && l.datas.dg.feito ? entreDias(ia, l.datas.dg.feito) : "", "num"),
+      cel(a.s === "prenha" && ia ? dt(somaDias(ia, GEST(d.cfg))) : "", "data"),
+      cel(a.obs || "", "txt"),
+    ], 20);
+  });
+  if (Number(l.cabecas) > 0) {
+    const i = addA([{ v: `+ ${l.cabecas} cabeças sem número lançado`, e: "nota" }]);
+    juntaA(i, 0, 5);
+  }
+  const fimTabela = A.length;
+  const pr = vivos.filter((a) => a.s === "prenha").length, vz = vivos.filter((a) => a.s === "vazia").length;
+  const lt = addA([
+    { v: "Total", e: "totalTxt" }, { v: `${vivos.length} animais`, e: "total" },
+    ...Array(9).fill({ v: "", e: "total" }),
+    { v: pr + vz ? `${pr} P · ${vz} V` : "", e: "total" }, { v: pr + vz ? `${taxa(pr, pr + vz)}%` : "", e: "total" }, { v: "", e: "total" }, { v: "", e: "total" },
+  ], 22);
+  juntaA(lt, 2, 10);
+  const abaAnimais = {
+    nome: "Animais", celulas: A, mesclar: mA, alturas: hA, cor: "00843D",
+    larguras: [10, 15, 12, 11, 12, 11, 12, 18, 16, 11, 12, 12, 10, 14, 36],
+    congelar: inicioTabela, congelarColunas: 1, paisagem: true,
+    filtro: ordenados.length ? `A${inicioTabela}:${coluna(NA - 1)}${fimTabela}` : null,
+  };
+
+  /* ---------- abas Prenhas e Vazias */
+  const lista = (nome, titulo, cabec, linhas, cor) => {
+    const L = [], m = [], h = {};
+    const n = cabec.length;
+    const add2 = (x, alt) => { L.push(x); if (alt) h[L.length - 1] = alt; return L.length - 1; };
+    const t = add2([{ v: titulo, e: "titulo" }, ...Array(n - 1).fill({ v: "", e: "titulo" })], 32); m.push(`A${t + 1}:${coluna(n - 1)}${t + 1}`);
+    const s = add2([{ v: `${l.codigo} · ${fazNome} · ${linhas.length} animais`, e: "subtitulo" }, ...Array(n - 1).fill({ v: "", e: "subtitulo" })], 18); m.push(`A${s + 1}:${coluna(n - 1)}${s + 1}`);
+    add2(cabec.map((v) => ({ v, e: "cab" })), 28);
+    const ini = L.length;
+    linhas.forEach((x, i) => add2(x.map((c) => (c && typeof c === "object" && "e" in c ? { ...c, e: c.e + (i % 2 ? "Z" : "") } : c)), 20));
+    return {
+      nome, celulas: L, mesclar: m, alturas: h, cor, congelar: ini, paisagem: false,
+      larguras: cabec.map((c) => (c === "Observação" ? 40 : c === "Animal" ? 11 : 17)),
+      filtro: linhas.length ? `A${ini}:${coluna(n - 1)}${L.length}` : null,
+    };
+  };
+  const abas = [abaResumo, abaAnimais];
+  const prenhas = ordenados.filter((a) => a.s === "prenha");
+  const vazias = ordenados.filter((a) => a.s === "vazia");
+  if (prenhas.length && !prenhasLote) {
+    abas.push(lista("Prenhas", `Prenhas do ${l.codigo}`, ["Animal", "Inseminada em", "Touro", "Inseminador", "Parto previsto", "Observação"],
+      prenhas.map((a) => {
+        const ia = a.dataIA || l.datas.iatf.feito;
+        return [{ v: /^\d+$/.test(a.n) ? Number(a.n) : a.n, e: "animal" }, { v: dt(ia), e: "data" }, { v: a.touro || l.touro || "", e: "txt" },
+          { v: a.inseminador || "", e: "txt" }, { v: ia ? dt(somaDias(ia, GEST(d.cfg))) : "", e: "data" }, { v: a.obs || "", e: "txt" }];
+      }), "00843D"));
+  }
+  if (vazias.length) {
+    abas.push(lista("Vazias", `Vazias do ${l.codigo} · para ressincronizar`, ["Animal", "Touro", "Inseminador", "Observação"],
+      vazias.map((a) => [{ v: /^\d+$/.test(a.n) ? Number(a.n) : a.n, e: "animal" }, { v: a.touro || l.touro || "", e: "txt" },
+        { v: a.inseminador || "", e: "txt" }, { v: a.obs || "", e: "txt" }]), "B8372F"));
+  }
+  return abas;
+}
+
+const nomeArquivoLote = (l) => `lote-${semAcento(l.codigo).replace(/[^a-z0-9]+/gi, "-")}-${hojeISO()}.xlsx`;
+
+function baixarArquivo(blob, nome) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = nome;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
 /* CSV de uma aba, para quem preferir abrir fase por fase */
 const abaParaCsv = (linhas) =>
   linhas.map((l) => l.map((v) => {
@@ -5107,15 +5338,14 @@ function PlanilhaFases({ d, faz }) {
   const [de, setDe] = useState("");
   const [ate, setAte] = useState("");
   const [msg, setMsg] = useState("");
+  const [zipando, setZipando] = useState(false);
   const { abas, lotes } = montarPlanilhasFases(d, faz, { fazenda, de, ate });
-
-  const baixar = (blob, nome) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = nome;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  };
+  const refLote = (l) => l.datas.d0.feito || l.datas.d0.prev || l.criadoEm || "";
+  const loteLista = d.lotes
+    .filter((l) => fazenda === "todas" || l.fazendaId === fazenda)
+    .filter((l) => (!de || refLote(l) >= de) && (!ate || refLote(l) <= ate))
+    .sort((a, b) => refLote(b).localeCompare(refLote(a)));
+  const baixar = baixarArquivo;
   const sufixo = (fazenda === "todas" ? "todas-fazendas" : semAcento(faz(fazenda).nome).replace(/\s+/g, "-")) + "-" + hojeISO();
 
   return (
@@ -5148,6 +5378,36 @@ function PlanilhaFases({ d, faz }) {
         </button>
         {msg && <span className="ok-texto">{msg}</span>}
       </div>
+      <div className="planilha-lotes">
+        <h3>Uma planilha para cada lote</h3>
+        <p className="aviso" style={{ marginTop: 0 }}>
+          Cada lote no seu próprio arquivo: resumo com as etapas e o resultado, os animais com todas as etapas lado a lado, e as listas de prenhas e vazias.
+        </p>
+        {loteLista.length > 1 && (
+          <button type="button" className="fantasma" disabled={zipando} onClick={async () => {
+            setZipando(true);
+            try {
+              const blob = await gerarZipDePlanilhas(loteLista.map((l) => ({ nome: nomeArquivoLote(l), abas: montarPlanilhaLote(d, faz, l) })));
+              baixarArquivo(blob, `planilhas-dos-lotes-${sufixo}.zip`);
+              setMsg(`${loteLista.length} planilhas baixadas num arquivo .zip.`);
+            } finally { setZipando(false); }
+          }}>
+            <Icone n="baixar" t={18} />{zipando ? "Montando…" : `Baixar as ${loteLista.length} planilhas de uma vez (.zip)`}
+          </button>
+        )}
+        <div className="planilha-lotes-lista">
+          {loteLista.map((l) => (
+            <div className="linha-lista" key={l.id}>
+              <span className="linha-nome">{l.codigo}</span>
+              <span className="linha-info">{faz(l.fazendaId).nome} · {cab(l)} animais{ehPrenhas(l) ? " · prenhas" : proximaEtapa(l) ? ` · próximo: ${proximaEtapa(l).nome.toLowerCase()}` : ""}</span>
+              <button type="button" className="fantasma mini" onClick={() => baixarArquivo(gerarXlsx(montarPlanilhaLote(d, faz, l)), nomeArquivoLote(l))}>
+                <Icone n="baixar" t={15} />Planilha
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
       <details className="lista-dobra">
         <summary>Baixar uma fase só, em CSV</summary>
         <div className="botoes" style={{ marginTop: 8 }}>
